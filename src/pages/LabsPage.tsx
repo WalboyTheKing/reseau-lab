@@ -1,18 +1,43 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Check, CheckCircle2, Copy, Download, FileCode, Upload } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  FileCode,
+  FileText,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { LABS_CATALOG, SPECIALTIES } from '../data/curriculum.ts';
 import { useLMS } from '../context/LMSContext.tsx';
 import { NetworkDiagram } from '../components/NetworkDiagram.tsx';
-import { LabItem, SpecialtyId } from '../types/lms.ts';
+import {
+  deleteFileFromStorage,
+  formatFileSize,
+  sanitizeStorageFileName,
+  uploadFileToStorage,
+} from '../lib/storage.ts';
+import { AIContextPayload, AIMode, LabItem, SpecialtyId } from '../types/lms.ts';
 
 interface LabsPageProps {
   mode: 'labs' | 'projects';
   initialLabId?: string;
   initialSpecialty?: SpecialtyId | 'all';
+  onSelectLab?: (labId: string) => void;
+  onOpenAI?: (mode: AIMode, context: AIContextPayload) => void;
 }
 
-export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsPageProps) {
-  const { labSubmissions, saveLabSubmission } = useLMS();
+export function LabsPage({
+  mode,
+  initialLabId,
+  initialSpecialty = 'all',
+  onSelectLab,
+  onOpenAI,
+}: LabsPageProps) {
+  const { user, isAdmin, labSubmissions, courseResources, saveLabSubmission } = useLMS();
   const [specialtyFilter, setSpecialtyFilter] = useState<SpecialtyId | 'all'>(initialSpecialty);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
 
@@ -36,6 +61,12 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
       : filteredLabs[0]?.id ?? ''
   );
 
+  useEffect(() => {
+    if (initialLabId && filteredLabs.some((l) => l.id === initialLabId)) {
+      setSelectedId(initialLabId);
+    }
+  }, [initialLabId, filteredLabs]);
+
   const activeLab: LabItem | undefined =
     filteredLabs.find((l) => l.id === selectedId) ?? filteredLabs[0];
 
@@ -45,6 +76,16 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
   const [pktFiles, setPktFiles] = useState<Record<string, string>>({});
   const [showSolution, setShowSolution] = useState<Record<string, boolean>>({});
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
+
+  // Firebase Storage upload state
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [deletingFile, setDeletingFile] = useState(false);
+
+  const linkedResources = useMemo(() => {
+    if (!activeLab) return [];
+    return courseResources.filter((r) => r.linkedLabId === activeLab.id);
+  }, [courseResources, activeLab]);
 
   const handleCopyCommand = async (label: string, command: string) => {
     try {
@@ -111,8 +152,110 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
     URL.revokeObjectURL(url);
   };
 
+  const handleStorageUpload = async (file: File) => {
+    setUploadError(null);
+    setSavedFeedback(null);
+    if (!user) {
+      setUploadError(
+        'Connectez-vous à votre compte RéseauLab pour téléverser un fichier dans Firebase Storage.'
+      );
+      return;
+    }
+    if (existing?.status === 'verified') {
+      setUploadError('Ce TP a déjà été validé par un formateur et ne peut plus être modifié.');
+      return;
+    }
+
+    const safeName = `${Date.now()}_${sanitizeStorageFileName(file.name)}`;
+    const storagePath = `labs/${user.uid}/${activeLab.id}/${safeName}`;
+
+    try {
+      setUploadProgress(0);
+      const uploaded = await uploadFileToStorage({
+        file,
+        category: 'pkt',
+        storagePath,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
+
+      // Supprimer l'ancien fichier propriétaire s'il existe
+      if (existing?.pktStoragePath && existing.pktStoragePath !== uploaded.storagePath) {
+        try {
+          await deleteFileFromStorage(existing.pktStoragePath);
+        } catch {
+          // Ne pas bloquer la mise à jour si l'ancien objet a déjà été supprimé
+        }
+      }
+
+      setPktFiles((prev) => ({ ...prev, [activeLab.id]: uploaded.fileName }));
+      await saveLabSubmission({
+        labId: activeLab.id,
+        specialtyId: activeLab.specialtyId,
+        levelId: activeLab.levelId,
+        status: existing?.status === 'submitted_for_review' ? 'submitted_for_review' : 'in_progress',
+        completedStepsCount: completedCount,
+        totalStepsCount: activeLab.verificationChecklist.length,
+        evidenceNotes: currentNote,
+        pktFileName: uploaded.fileName,
+        pktStoragePath: uploaded.storagePath,
+        pktDownloadURL: uploaded.downloadURL,
+        pktFileSize: uploaded.sizeBytes,
+      });
+
+      setUploadProgress(null);
+      setSavedFeedback(
+        `Fichier « ${uploaded.fileName} » (${formatFileSize(uploaded.sizeBytes)}) téléversé dans Firebase Storage et associé à ce TP.`
+      );
+      window.setTimeout(() => setSavedFeedback(null), 5000);
+    } catch (err) {
+      setUploadProgress(null);
+      setUploadError(
+        err instanceof Error ? err.message : 'Échec du téléversement dans Firebase Storage.'
+      );
+    }
+  };
+
+  const handleDeleteUploadedFile = async () => {
+    if (!existing?.pktStoragePath) return;
+    if (!user && !isAdmin) {
+      setUploadError('Vous devez être connecté pour supprimer ce fichier.');
+      return;
+    }
+    if (existing.status === 'verified' && !isAdmin) {
+      setUploadError('Impossible de supprimer un fichier d’un TP déjà validé.');
+      return;
+    }
+    setDeletingFile(true);
+    setUploadError(null);
+    setSavedFeedback(null);
+    try {
+      await deleteFileFromStorage(existing.pktStoragePath);
+      setPktFiles((prev) => ({ ...prev, [activeLab.id]: '' }));
+      await saveLabSubmission({
+        labId: activeLab.id,
+        specialtyId: activeLab.specialtyId,
+        levelId: activeLab.levelId,
+        status: existing.status === 'submitted_for_review' ? 'submitted_for_review' : 'in_progress',
+        completedStepsCount: completedCount,
+        totalStepsCount: activeLab.verificationChecklist.length,
+        evidenceNotes: currentNote,
+        pktFileName: undefined,
+        pktStoragePath: undefined,
+        pktDownloadURL: undefined,
+        pktFileSize: undefined,
+      });
+      setSavedFeedback('Fichier supprimé de Firebase Storage.');
+      window.setTimeout(() => setSavedFeedback(null), 4000);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Impossible de supprimer le fichier.');
+    } finally {
+      setDeletingFile(false);
+    }
+  };
+
   const handleSave = async (status: 'in_progress' | 'submitted_for_review') => {
     setSavedFeedback(null);
+    setUploadError(null);
     await saveLabSubmission({
       labId: activeLab.id,
       specialtyId: activeLab.specialtyId,
@@ -122,6 +265,9 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
       totalStepsCount: activeLab.verificationChecklist.length,
       evidenceNotes: currentNote,
       pktFileName: currentPktName || undefined,
+      pktStoragePath: existing?.pktStoragePath,
+      pktDownloadURL: existing?.pktDownloadURL,
+      pktFileSize: existing?.pktFileSize,
     });
     setSavedFeedback(
       status === 'submitted_for_review'
@@ -141,7 +287,7 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
             {mode === 'projects'
               ? 'Projets concrets Web et Mobile avec critères de réussite et livrables.'
-              : 'Travaux pratiques guidés, plans d’adressage, scripts IOS et soumission de vérifications.'}
+              : 'Travaux pratiques guidés, plans d’adressage, scripts IOS et dépôt réel de fichiers .pkt.'}
           </p>
         </div>
 
@@ -184,7 +330,12 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
               <button
                 key={lab.id}
                 type="button"
-                onClick={() => { setSelectedId(lab.id); setSavedFeedback(null); }}
+                onClick={() => {
+                  setSelectedId(lab.id);
+                  setSavedFeedback(null);
+                  setUploadError(null);
+                  onSelectLab?.(lab.id);
+                }}
                 className={`w-full text-left p-4 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
                   active
                     ? 'border-blue-600 bg-blue-600/10 dark:bg-blue-500/15'
@@ -220,23 +371,41 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
         {/* Active Lab Detail */}
         <div className="lg:col-span-3 space-y-6">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 space-y-5">
-            <div className="space-y-2">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                {activeLab.difficulty} · {activeLab.durationMinutes} min estimées
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {activeLab.difficulty} · {activeLab.durationMinutes} min estimées
+                </div>
+                <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                  {activeLab.title}
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {activeLab.context}
+                </p>
               </div>
-              <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                {activeLab.title}
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {activeLab.context}
-              </p>
+              {onOpenAI && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenAI('tp', {
+                      specialtyTitle: SPECIALTIES.find((s) => s.id === activeLab.specialtyId)?.title,
+                      labTitle: activeLab.title,
+                      labObjective: activeLab.objective,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-500/40 bg-blue-600/10 text-blue-700 dark:text-cyan-300 text-xs font-semibold hover:bg-blue-600/15 cursor-pointer shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Aide au TP (IA)
+                </button>
+              )}
             </div>
 
             {activeLab.requiresExternalSoftware && (
               <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  {activeLab.requiresExternalSoftware} RéseauLab ne simule pas l’exécution binaire `.pkt` dans le navigateur et ne valide jamais automatiquement un TP sans vérification réelle.
+                  {activeLab.requiresExternalSoftware} L’ouverture et la validation technique d’un fichier `.pkt` nécessitent Cisco Packet Tracer installé localement. RéseauLab ne simule pas l’exécution binaire `.pkt` dans le navigateur et ne valide jamais automatiquement un TP sans vérification réelle.
                 </span>
               </div>
             )}
@@ -352,9 +521,42 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
                 </button>
               </div>
             )}
+
+            {/* Admin-uploaded Firebase Storage resources linked to this TP */}
+            {linkedResources.length > 0 && (
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Ressources et fichiers Packet Tracer associés
+                </h4>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
+                  {linkedResources.map((res) => (
+                    <div key={res.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <FileText className="w-4 h-4 text-blue-600 dark:text-cyan-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900 dark:text-white truncate">{res.name}</div>
+                          <div className="text-slate-500 font-mono">
+                            {res.format} · {formatFileSize(res.sizeBytes)}
+                          </div>
+                        </div>
+                      </div>
+                      <a
+                        href={res.downloadURL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Télécharger
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Checklist & Honest Verification Submission */}
+          {/* Checklist & Real Firebase Storage Submission */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
@@ -379,35 +581,106 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
               ))}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-              <div className="space-y-1.5">
-                <label htmlFor="lab-pkt" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Référence de fichier .pkt / dépôt (optionnel)
+            {/* Real Firebase Storage File Upload */}
+            <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="lab-pkt" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Fichier .pkt, .pka, .zip ou .txt (Firebase Storage · max 15 Mo)
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="lab-pkt"
-                    type="text"
-                    value={currentPktName}
-                    onChange={(e) => setPktFiles((prev) => ({ ...prev, [activeLab.id]: e.target.value }))}
-                    placeholder="Ex. tp01_prenom_nom.pkt"
-                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E1A] font-mono text-xs"
-                  />
-                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
-                    <Upload className="w-3.5 h-3.5" />
-                    Choisir
-                    <input
-                      type="file"
-                      accept=".pkt,.txt,.zip,.md"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) setPktFiles((prev) => ({ ...prev, [activeLab.id]: file.name }));
-                      }}
-                    />
-                  </label>
-                </div>
+                {!user && (
+                  <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Connexion requise pour le dépôt cloud
+                  </span>
+                )}
               </div>
+
+              {existing?.pktDownloadURL && existing.pktFileName ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 text-xs">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-mono font-semibold text-slate-900 dark:text-white truncate">
+                      {existing.pktFileName}
+                    </div>
+                    <div className="text-slate-500 dark:text-slate-400 font-mono">
+                      {existing.pktFileName.split('.').pop()?.toUpperCase() || 'PKT'}
+                      {existing.pktFileSize ? ` · ${formatFileSize(existing.pktFileSize)}` : ''} · Stocké sur Firebase Storage
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={existing.pktDownloadURL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-medium"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Télécharger
+                    </a>
+                    {(existing.status !== 'verified' || isAdmin) && (
+                      <button
+                        type="button"
+                        disabled={deletingFile}
+                        onClick={() => void handleDeleteUploadedFile()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-50 cursor-pointer"
+                        aria-label="Supprimer le fichier"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Supprimer
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="lab-pkt"
+                  type="text"
+                  value={currentPktName}
+                  onChange={(e) => setPktFiles((prev) => ({ ...prev, [activeLab.id]: e.target.value }))}
+                  placeholder="Nom de référence (ex. tp01_prenom_nom.pkt)"
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E1A] font-mono text-xs"
+                />
+                <label className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap ${
+                  uploadProgress !== null || existing?.status === 'verified'
+                    ? 'opacity-50 pointer-events-none'
+                    : 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}>
+                  <Upload className="w-3.5 h-3.5" />
+                  {existing?.pktDownloadURL ? 'Remplacer le fichier' : 'Téléverser (.pkt/.zip/.txt)'}
+                  <input
+                    type="file"
+                    accept=".pkt,.pka,.zip,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void handleStorageUpload(file);
+                    }}
+                  />
+                </label>
+              </div>
+
+              {uploadProgress !== null && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-mono text-slate-500">
+                    <span>Téléversement vers Firebase Storage…</span>
+                    <span>{uploadProgress} %</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-blue-600 transition-all duration-150"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {uploadError && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{uploadError}</span>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -426,7 +699,7 @@ export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsP
 
             {savedFeedback && (
               <div className="flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="w-4 h-4" />
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>{savedFeedback}</span>
               </div>
             )}

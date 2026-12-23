@@ -1,0 +1,66 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Safety net: default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'zakariwal221@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && firestore.exists(/databases/ai-studio-9bdd62e8-c18a-4687-8d04-5c2a51458e1e/documents/admins/$(request.auth.uid)));
+    }
+
+    function isAllowedLabFile(fileName) {
+      return fileName.matches('.*\\.(pkt|pka|zip|txt|pdf|md)$');
+    }
+
+    function isAllowedCourseResource(fileName) {
+      return fileName.matches('.*\\.(pkt|pka|zip|txt|pdf|md|csv|json|png|jpg|jpeg|webp)$');
+    }
+
+    // Student private lab submissions (.pkt, reports, archives)
+    // Only owner or admin may read, upload, or delete.
+    match /labs/{userId}/{labId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isSignedIn()
+        && request.auth.uid == userId
+        && isAllowedLabFile(fileName)
+        && request.resource.size > 0
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Pedagogical resources (PDF, supports, images, Packet Tracer starters) managed by admins
+    match /resources/{category}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && category in ['pkt', 'pdf', 'support', 'image']
+        && isAllowedCourseResource(fileName)
+        && request.resource.size > 0
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+
+    // Publicly viewable course images uploaded by admins
+    match /course-images/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && fileName.matches('.*\\.(png|jpg|jpeg|webp)$')
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+  }
+}

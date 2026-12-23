@@ -7,21 +7,26 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   ExternalLink,
+  FileText,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext.tsx';
 import { getSpecialtyById } from '../data/curriculum.ts';
 import { NetworkDiagram } from '../components/NetworkDiagram.tsx';
-import { AppPage, SpecialtyId } from '../types/lms.ts';
+import { formatFileSize } from '../lib/storage.ts';
+import { AIContextPayload, AIMode, AppPage, SpecialtyId } from '../types/lms.ts';
 
 interface CourseReaderPageProps {
   chapterId: string;
   onNavigate: (page: AppPage, opts?: { specialtyId?: SpecialtyId; chapterId?: string }) => void;
+  onOpenAI?: (mode: AIMode, context: AIContextPayload) => void;
 }
 
-export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProps) {
-  const { chapters, progressMap, recordChapterProgress } = useLMS();
+export function CourseReaderPage({ chapterId, onNavigate, onOpenAI }: CourseReaderPageProps) {
+  const { chapters, courseResources, progressMap, recordChapterProgress } = useLMS();
   const chapter = chapters.find((c) => c.id === chapterId) ?? chapters[0];
   const sameSpecialty = chapters.filter((c) => c.specialtyId === chapter.specialtyId);
   const currentIndex = sameSpecialty.findIndex((c) => c.id === chapter.id);
@@ -119,9 +124,28 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
           )}
         </div>
 
-        <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white leading-tight">
-          {chapter.title}
-        </h1>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white leading-tight max-w-3xl">
+            {chapter.title}
+          </h1>
+          {onOpenAI && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAI('apprendre', {
+                  specialtyTitle: specialty.title,
+                  moduleTitle: chapter.moduleTitle,
+                  chapterTitle: chapter.title,
+                  chapterSummary: chapter.introduction.slice(0, 260),
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-500/40 bg-blue-600/10 text-blue-700 dark:text-cyan-300 text-xs font-semibold hover:bg-blue-600/15 cursor-pointer shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Expliquer avec l’IA
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Objectives & Prerequisites */}
@@ -452,6 +476,39 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
               </button>
             </div>
           )}
+        </section>
+      )}
+
+      {/* Admin-uploaded Storage Resources linked to this chapter */}
+      {courseResources.filter((r) => r.linkedChapterId === chapter.id).length > 0 && (
+        <section className="space-y-3">
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+            Supports téléchargeables associés
+          </h2>
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]">
+            {courseResources
+              .filter((r) => r.linkedChapterId === chapter.id)
+              .map((res) => (
+                <a
+                  key={res.id}
+                  href={res.downloadURL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <FileText className="w-4 h-4 text-blue-600 dark:text-cyan-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-white truncate">{res.name}</div>
+                      <div className="text-xs text-slate-500 font-mono">
+                        {res.format} · {formatFileSize(res.sizeBytes)}
+                      </div>
+                    </div>
+                  </div>
+                  <Download className="w-4 h-4 text-slate-400 shrink-0" />
+                </a>
+              ))}
+          </div>
         </section>
       )}
 

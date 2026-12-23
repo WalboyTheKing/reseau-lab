@@ -1,12 +1,26 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+const isBrowser = typeof window !== 'undefined';
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  isBrowser
+    ? {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      }
+    : {
+        ignoreUndefinedProperties: true,
+      },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -69,12 +83,19 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Veuillez vérifier votre configuration Firebase : client hors ligne.');
+    const message = error instanceof Error ? error.message : String(error);
+    const code = (error as { code?: string } | null)?.code;
+    if (message.includes('the client is offline') || code === 'unavailable') {
+      console.warn(
+        'Firestore temporairement inaccessible (mode hors ligne). Vérifiez votre connexion réseau ou la configuration Firebase.'
+      );
       return false;
     }
+    // Any server-side response (such as permission-denied on test/connection) confirms backend reachability.
     return true;
   }
 }
 
-void testConnection();
+if (isBrowser) {
+  void testConnection();
+}

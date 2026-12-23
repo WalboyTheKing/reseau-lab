@@ -3,13 +3,14 @@ import { Award, CheckCircle2, Clock, RotateCcw, Shuffle, Sparkles, XCircle } fro
 import { MatchingExerciseInput } from '../components/MatchingExerciseInput.tsx';
 import { useLMS } from '../context/LMSContext.tsx';
 import { LEVELS, SPECIALTIES } from '../data/curriculum.ts';
-import { AppPage, ExerciseItem, ExerciseType, LevelId, SpecialtyId } from '../types/lms.ts';
+import { AIContextPayload, AIMode, AppPage, ExerciseItem, ExerciseType, LevelId, SpecialtyId } from '../types/lms.ts';
 import { checkExerciseAnswer, formatExerciseAnswer, formatSecondsMMSS } from '../utils/examEngine.ts';
 import { generateIpIpv6Series } from '../utils/exerciseGenerator.ts';
 
 interface ExercisesPageProps {
   initialSpecialty?: SpecialtyId | 'all';
   onNavigate?: (page: AppPage) => void;
+  onOpenAI?: (mode: AIMode, context: AIContextPayload) => void;
 }
 
 const TYPE_LABELS: Record<ExerciseType, string> = {
@@ -33,7 +34,7 @@ function shuffleArray<T>(items: T[]): T[] {
   return arr;
 }
 
-export function ExercisesPage({ initialSpecialty = 'all', onNavigate }: ExercisesPageProps) {
+export function ExercisesPage({ initialSpecialty = 'all', onNavigate, onOpenAI }: ExercisesPageProps) {
   const { exercises, attempts, recordExerciseAttempt } = useLMS();
   const [specialtyFilter, setSpecialtyFilter] = useState<SpecialtyId | 'all'>(initialSpecialty);
   const [levelFilter, setLevelFilter] = useState<LevelId | 'all'>('all');
@@ -565,6 +566,22 @@ export function ExercisesPage({ initialSpecialty = 'all', onNavigate }: Exercise
                       </span>
                     </div>
                     <p className="text-xs opacity-90">{ex.explanation}</p>
+                    {!isCorrect && onOpenAI && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenAI('erreur', {
+                            specialtyTitle: SPECIALTIES.find((s) => s.id === ex.specialtyId)?.title,
+                            exercisePrompt: ex.prompt,
+                            userAttempt: userAnswer,
+                          })
+                        }
+                        className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-cyan-300 hover:underline cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Comprendre mon erreur avec RéseauLab AI
+                      </button>
+                    )}
                   </div>
                 )}
               </article>

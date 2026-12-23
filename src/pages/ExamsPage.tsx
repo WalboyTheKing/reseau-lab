@@ -15,6 +15,7 @@ type ExamPhase = 'config' | 'active' | 'review';
 
 interface ExamsPageProps {
   onNavigate?: (page: AppPage, opts?: { specialtyId?: SpecialtyId }) => void;
+  onExamActiveChange?: (active: boolean) => void;
 }
 
 function shuffleFisherYates<T>(items: T[]): T[] {
@@ -26,9 +27,16 @@ function shuffleFisherYates<T>(items: T[]): T[] {
   return arr;
 }
 
-export function ExamsPage({ onNavigate }: ExamsPageProps) {
+export function ExamsPage({ onNavigate, onExamActiveChange }: ExamsPageProps) {
   const { exercises, examResults, recordExamResult } = useLMS();
   const [phase, setPhase] = useState<ExamPhase>('config');
+
+  useEffect(() => {
+    onExamActiveChange?.(phase === 'active');
+    return () => {
+      onExamActiveChange?.(false);
+    };
+  }, [phase, onExamActiveChange]);
 
   const [specialtyId, setSpecialtyId] = useState<SpecialtyId | 'all'>('all');
   const [levelId, setLevelId] = useState<LevelId | 'all'>('all');
@@ -416,6 +424,15 @@ export function ExamsPage({ onNavigate }: ExamsPageProps) {
               >
                 Nouvel examen
               </button>
+              {onNavigate && evaluation.passed && format === 'final' && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('certificates')}
+                  className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Obtenir mon attestation PDF
+                </button>
+              )}
               {onNavigate && (
                 <button
                   type="button"

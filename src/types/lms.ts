@@ -16,9 +16,14 @@ export type AppPage =
   | 'exams'
   | 'labs'
   | 'projects'
+  | 'competencies'
+  | 'revisions'
+  | 'certificates'
+  | 'verify-certificate'
   | 'results'
   | 'profile'
-  | 'admin';
+  | 'admin'
+  | 'not-found';
 
 export interface SpecialtyMeta {
   id: SpecialtyId;
@@ -126,6 +131,7 @@ export interface Chapter {
     url: string;
   }[];
   isCustom?: boolean;
+  status?: PublicationStatus;
 }
 
 export type ExerciseType =
@@ -157,6 +163,7 @@ export interface ExerciseItem {
   explanation: string;
   hint?: string;
   isCustom?: boolean;
+  status?: PublicationStatus;
 }
 
 export interface AddressingRow {
@@ -256,6 +263,25 @@ export interface ExamResult {
 
 export type LabSubmissionStatus = 'in_progress' | 'submitted_for_review' | 'verified';
 
+export type PublicationStatus = 'draft' | 'published' | 'archived';
+
+export type ResourceCategory = 'pkt' | 'pdf' | 'support' | 'image';
+
+export interface StoredResource {
+  id: string;
+  name: string;
+  format: string;
+  sizeBytes: number;
+  storagePath: string;
+  downloadURL: string;
+  category: ResourceCategory;
+  linkedLabId?: string;
+  linkedChapterId?: string;
+  ownerId: string;
+  isPublic: boolean;
+  createdAtIso: string;
+}
+
 export interface LabSubmission {
   labId: string;
   specialtyId: SpecialtyId;
@@ -265,6 +291,9 @@ export interface LabSubmission {
   totalStepsCount: number;
   evidenceNotes: string;
   pktFileName?: string;
+  pktStoragePath?: string;
+  pktDownloadURL?: string;
+  pktFileSize?: number;
   updatedAtIso: string;
 }
 
@@ -273,5 +302,75 @@ export interface AnnouncementItem {
   title: string;
   body: string;
   category: 'Nouveau cours' | 'Mise à jour TP' | 'Examen' | 'Information';
+  createdAtIso: string;
+}
+
+export type CompetencyStatus = 'non-commencee' | 'en-cours' | 'a-renforcer' | 'maitrisee';
+
+export interface CompetencyDefinition {
+  id: string;
+  specialtyId: SpecialtyId;
+  levelId: LevelId;
+  title: string;
+  description: string;
+  chapterIds: string[];
+  exerciseIds: string[];
+  labIds: string[];
+  minCorrectExercises: number;
+  minExamPercent?: number;
+}
+
+export interface CompetencyEvaluation {
+  definition: CompetencyDefinition;
+  status: CompetencyStatus;
+  evidenceSummary: string;
+  exerciseSuccessRate: number | null;
+  attemptedExercises: number;
+  correctExercises: number;
+  completedChapters: number;
+  verifiedLabs: number;
+  passedExam: boolean;
+}
+
+export type CertificateStatus = 'valid' | 'revoked';
+
+export interface CertificateRecord {
+  id: string;
+  code: string;
+  userId: string;
+  recipientName: string;
+  specialtyId: SpecialtyId | 'all';
+  specialtyTitle: string;
+  levelId: LevelId | 'all';
+  levelTitle: string;
+  trainingTitle: string;
+  score: number;
+  maxScore: number;
+  percentage: number;
+  examResultId: string;
+  status: CertificateStatus;
+  issuer: string;
+  issuedAtIso: string;
+}
+
+export type AIMode = 'apprendre' | 'erreur' | 'entrainer' | 'reviser' | 'tp';
+
+export interface AIContextPayload {
+  specialtyTitle?: string;
+  levelTitle?: string;
+  moduleTitle?: string;
+  chapterTitle?: string;
+  chapterSummary?: string;
+  exercisePrompt?: string;
+  userAttempt?: string;
+  labTitle?: string;
+  labObjective?: string;
+}
+
+export interface AIMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  mode: AIMode;
   createdAtIso: string;
 }

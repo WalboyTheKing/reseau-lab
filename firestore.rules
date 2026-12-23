@@ -121,7 +121,7 @@ service cloud.firestore {
 
     function isValidLabSubmission(data) {
       return data.keys().hasAll(['userId', 'labId', 'specialtyId', 'levelId', 'status', 'completedStepsCount', 'totalStepsCount', 'evidenceNotes', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'labId', 'specialtyId', 'levelId', 'status', 'completedStepsCount', 'totalStepsCount', 'evidenceNotes', 'pktFileName', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'labId', 'specialtyId', 'levelId', 'status', 'completedStepsCount', 'totalStepsCount', 'evidenceNotes', 'pktFileName', 'pktStoragePath', 'pktDownloadURL', 'pktFileSize', 'updatedAt'])
         && isValidId(data.userId)
         && isValidId(data.labId)
         && isSpecialty(data.specialtyId)
@@ -131,12 +131,15 @@ service cloud.firestore {
         && data.totalStepsCount is number && data.totalStepsCount >= 1 && data.totalStepsCount <= 50
         && data.evidenceNotes is string && data.evidenceNotes.size() <= 2000
         && (!('pktFileName' in data) || (data.pktFileName is string && data.pktFileName.size() <= 160))
+        && (!('pktStoragePath' in data) || (data.pktStoragePath is string && data.pktStoragePath.size() <= 400))
+        && (!('pktDownloadURL' in data) || (data.pktDownloadURL is string && data.pktDownloadURL.size() <= 1000))
+        && (!('pktFileSize' in data) || (data.pktFileSize is number && data.pktFileSize >= 0 && data.pktFileSize <= 20971520))
         && data.updatedAt is timestamp;
     }
 
     function isValidCustomChapter(data) {
       return data.keys().hasAll(['id', 'specialtyId', 'levelId', 'moduleTitle', 'title', 'difficulty', 'durationMinutes', 'summary', 'detailedContent', 'authorId', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'specialtyId', 'levelId', 'moduleTitle', 'title', 'difficulty', 'durationMinutes', 'summary', 'detailedContent', 'objectives', 'authorId', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'specialtyId', 'levelId', 'moduleTitle', 'title', 'difficulty', 'durationMinutes', 'summary', 'detailedContent', 'objectives', 'status', 'authorId', 'updatedAt'])
         && isValidId(data.id)
         && isSpecialty(data.specialtyId)
         && isLevel(data.levelId)
@@ -147,13 +150,14 @@ service cloud.firestore {
         && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 1000
         && data.detailedContent is string && data.detailedContent.size() >= 20 && data.detailedContent.size() <= 12000
         && (!('objectives' in data) || (data.objectives is list && data.objectives.size() <= 10 && (data.objectives.size() == 0 || data.objectives[0] is string)))
+        && (!('status' in data) || data.status in ['draft', 'published', 'archived'])
         && isValidId(data.authorId)
         && data.updatedAt is timestamp;
     }
 
     function isValidCustomExercise(data) {
       return data.keys().hasAll(['id', 'specialtyId', 'levelId', 'type', 'prompt', 'correctAnswer', 'explanation', 'points', 'authorId', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'specialtyId', 'levelId', 'type', 'prompt', 'options', 'correctAnswer', 'explanation', 'points', 'authorId', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'specialtyId', 'levelId', 'type', 'prompt', 'options', 'correctAnswer', 'explanation', 'points', 'status', 'authorId', 'updatedAt'])
         && isValidId(data.id)
         && isSpecialty(data.specialtyId)
         && isLevel(data.levelId)
@@ -163,6 +167,7 @@ service cloud.firestore {
         && data.correctAnswer is string && data.correctAnswer.size() >= 1 && data.correctAnswer.size() <= 500
         && data.explanation is string && data.explanation.size() >= 5 && data.explanation.size() <= 1500
         && data.points is number && data.points >= 1 && data.points <= 50
+        && (!('status' in data) || data.status in ['draft', 'published', 'archived'])
         && isValidId(data.authorId)
         && data.updatedAt is timestamp;
     }
@@ -176,6 +181,55 @@ service cloud.firestore {
         && data.category in ['Nouveau cours', 'Mise à jour TP', 'Examen', 'Information']
         && isValidId(data.authorId)
         && data.createdAt is timestamp;
+    }
+
+    function isValidStoredResource(data) {
+      return data.keys().hasAll(['id', 'name', 'format', 'sizeBytes', 'storagePath', 'downloadURL', 'category', 'ownerId', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'format', 'sizeBytes', 'storagePath', 'downloadURL', 'category', 'linkedLabId', 'linkedChapterId', 'ownerId', 'isPublic', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.format is string && data.format.size() >= 1 && data.format.size() <= 16
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 20971520
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 400
+        && data.downloadURL is string && data.downloadURL.size() >= 5 && data.downloadURL.size() <= 1000
+        && data.category in ['pkt', 'pdf', 'support', 'image']
+        && (!('linkedLabId' in data) || (data.linkedLabId is string && data.linkedLabId.size() <= 128))
+        && (!('linkedChapterId' in data) || (data.linkedChapterId is string && data.linkedChapterId.size() <= 128))
+        && isValidId(data.ownerId)
+        && data.isPublic is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll(['id', 'code', 'userId', 'recipientName', 'specialtyId', 'specialtyTitle', 'levelId', 'levelTitle', 'trainingTitle', 'score', 'maxScore', 'percentage', 'examResultId', 'status', 'issuer', 'issuedAt'])
+        && data.keys().hasOnly(['id', 'code', 'userId', 'recipientName', 'specialtyId', 'specialtyTitle', 'levelId', 'levelTitle', 'trainingTitle', 'score', 'maxScore', 'percentage', 'examResultId', 'status', 'issuer', 'issuedAt'])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 6 && data.code.size() <= 64 && data.code.matches('^[A-Z0-9_\\-]+$')
+        && isValidId(data.userId)
+        && data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 120
+        && isSpecialtyOrAll(data.specialtyId)
+        && data.specialtyTitle is string && data.specialtyTitle.size() >= 2 && data.specialtyTitle.size() <= 120
+        && isLevelOrAll(data.levelId)
+        && data.levelTitle is string && data.levelTitle.size() >= 2 && data.levelTitle.size() <= 120
+        && data.trainingTitle is string && data.trainingTitle.size() >= 2 && data.trainingTitle.size() <= 160
+        && data.score is number && data.score >= 0 && data.score <= 1000
+        && data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 1000
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && isValidId(data.examResultId)
+        && data.status in ['valid', 'revoked']
+        && data.issuer is string && data.issuer.size() >= 2 && data.issuer.size() <= 120
+        && data.issuedAt is timestamp;
+    }
+
+    function matchesPassedFinalExam(certData) {
+      let examDoc = get(/databases/$(database)/documents/examResults/$(certData.examResultId));
+      return examDoc != null
+        && examDoc.data.userId == request.auth.uid
+        && examDoc.data.passed == true
+        && examDoc.data.format == 'final'
+        && examDoc.data.score == certData.score
+        && examDoc.data.maxScore == certData.maxScore
+        && examDoc.data.percentage == certData.percentage;
     }
 
     // Users collection (PII isolated: owner or admin only)
@@ -239,7 +293,7 @@ service cloud.firestore {
       allow delete: if isValidId(progressId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
-    // Exercise attempts history
+    // Exercise attempts history (immutable after create)
     match /exerciseAttempts/{attemptId} {
       allow get: if isValidId(attemptId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
@@ -252,7 +306,7 @@ service cloud.firestore {
       allow delete: if isValidId(attemptId) && isAdmin();
     }
 
-    // Timed exam results
+    // Timed exam results (immutable after create)
     match /examResults/{resultId} {
       allow get: if isValidId(resultId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
@@ -287,7 +341,7 @@ service cloud.firestore {
             existing().userId == request.auth.uid
             && existing().status != 'verified'
             && incoming().status in ['in_progress', 'submitted_for_review']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedStepsCount', 'evidenceNotes', 'pktFileName', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedStepsCount', 'evidenceNotes', 'pktFileName', 'pktStoragePath', 'pktDownloadURL', 'pktFileSize', 'updatedAt'])
           )
         );
       allow delete: if isValidId(submissionId) && isAdmin();
@@ -341,6 +395,38 @@ service cloud.firestore {
         && isValidAnnouncement(incoming())
         && incoming().id == existing().id;
       allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // Pedagogical files & resources uploaded to Firebase Storage
+    match /courseResources/{resourceId} {
+      allow get: if isValidId(resourceId) && (existing().isPublic == true || isSignedIn());
+      allow list: if isSignedIn() || isAdmin();
+      allow create: if isValidId(resourceId)
+        && isAdmin()
+        && isValidStoredResource(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(resourceId)
+        && isAdmin()
+        && isValidStoredResource(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(resourceId) && isAdmin();
+    }
+
+    // Certificates (public get by unique code for verification, no public list)
+    match /certificates/{certCode} {
+      allow get: if isValidId(certCode);
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(certCode)
+        && isSignedIn()
+        && isValidCertificate(incoming())
+        && incoming().code == certCode
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'valid'
+        && incoming().issuedAt == request.time
+        && (isAdmin() || matchesPassedFinalExam(incoming()));
+      allow update: if isValidId(certCode) && isAdmin();
+      allow delete: if isValidId(certCode) && isAdmin();
     }
   }
 }

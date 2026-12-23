@@ -5,10 +5,12 @@ import { AppPage } from '../types/lms.ts';
 
 interface AuthPageProps {
   mode: 'login' | 'register';
+  redirectAfterAuth?: string;
   onNavigate: (page: AppPage) => void;
+  onAuthSuccess?: (redirect?: string) => void;
 }
 
-export function AuthPage({ mode, onNavigate }: AuthPageProps) {
+export function AuthPage({ mode, redirectAfterAuth, onNavigate, onAuthSuccess }: AuthPageProps) {
   const { signInWithGoogle, signInWithEmail, registerWithEmail, sendPasswordReset } = useLMS();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -18,13 +20,21 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
+  const finishAuth = () => {
+    if (onAuthSuccess) {
+      onAuthSuccess(redirectAfterAuth);
+    } else {
+      onNavigate('dashboard');
+    }
+  };
+
   const handleGoogle = async () => {
     setError(null);
     setInfo(null);
     setSubmitting(true);
     try {
       await signInWithGoogle();
-      onNavigate('dashboard');
+      finishAuth();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Échec de connexion Google.');
     } finally {
@@ -43,10 +53,11 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
         setInfo('Un lien de réinitialisation a été envoyé si ce compte existe.');
       } else if (mode === 'register') {
         await registerWithEmail(displayName, email, password);
-        onNavigate('dashboard');
+        setInfo('Compte créé. Un e-mail de vérification a été envoyé à votre adresse (vérifiez vos spams).');
+        window.setTimeout(() => finishAuth(), 1400);
       } else {
         await signInWithEmail(email, password);
-        onNavigate('dashboard');
+        finishAuth();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur d’authentification.');

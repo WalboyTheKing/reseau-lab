@@ -3,6 +3,7 @@ import {
   User,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -30,8 +31,11 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase.ts';
+import { deleteFileFromStorage } from '../lib/storage.ts';
 import {
   AnnouncementItem,
+  CertificateRecord,
+  CertificateStatus,
   Chapter,
   ChapterProgress,
   ExamResult,
@@ -40,10 +44,15 @@ import {
   LabSubmission,
   LabSubmissionStatus,
   LevelId,
+  PublicationStatus,
+  ResourceCategory,
   SpecialtyId,
+  StoredResource,
   UserProfile,
+  UserRole,
 } from '../types/lms.ts';
-import { EXERCISES_BANK, STATIC_CHAPTERS } from '../data/curriculum.ts';
+import { EXERCISES_BANK, LEVELS, SPECIALTIES, STATIC_CHAPTERS } from '../data/curriculum.ts';
+import { generateCertificateCode } from '../utils/certificatePdf.ts';
 
 interface LocalSnapshot {
   progress: Record<string, ChapterProgress>;
@@ -78,6 +87,30 @@ function writeLocalSnapshot(snapshot: LocalSnapshot) {
   }
 }
 
+interface AdminStats {
+  totalUsers: number;
+  totalExamResults: number;
+  passedExamResults: number;
+  avgExamScore: number | null;
+  totalExerciseAttempts: number;
+  correctExerciseAttempts: number;
+  totalCompletedChapters: number;
+  bySpecialty: {
+    id: SpecialtyId;
+    name: string;
+    completedChapters: number;
+    examCount: number;
+    passRate: number | null;
+  }[];
+  strugglingUsers: {
+    uid: string;
+    displayName: string;
+    email: string;
+    avgScore: number;
+    attemptsCount: number;
+  }[];
+}
+
 interface LMSContextValue {
   authReady: boolean;
   user: User | null;
@@ -87,14 +120,21 @@ interface LMSContextValue {
   theme: 'dark' | 'light';
   toggleTheme: () => void;
   chapters: Chapter[];
+  allChapters: Chapter[];
   exercises: ExerciseItem[];
+  allExercises: ExerciseItem[];
   announcements: AnnouncementItem[];
+  courseResources: StoredResource[];
   progressMap: Record<string, ChapterProgress>;
   attempts: ExerciseAttempt[];
   examResults: ExamResult[];
   labSubmissions: Record<string, LabSubmission>;
+  certificates: CertificateRecord[];
   adminUsers: UserProfile[];
   adminLabs: (LabSubmission & { id: string; userId: string })[];
+  adminCertificates: CertificateRecord[];
+  adminExamResults: (ExamResult & { userId: string })[];
+  adminStats: AdminStats | null;
   loadingData: boolean;
   lastError: string | null;
   clearError: () => void;
@@ -102,6 +142,8 @@ interface LMSContextValue {
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (displayName: string, email: string, password: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  sendVerificationEmailToUser: () => Promise<void>;
+  refreshAuthUser: () => Promise<void>;
   logout: () => Promise<void>;
   updateUserProfile: (updates: Partial<Pick<UserProfile, 'displayName' | 'targetSpecialty' | 'weeklyGoalHours' | 'bio'>>) => Promise<void>;
   recordChapterProgress: (params: {
@@ -133,6 +175,9 @@ interface LMSContextValue {
     totalStepsCount: number;
     evidenceNotes: string;
     pktFileName?: string;
+    pktStoragePath?: string;
+    pktDownloadURL?: string;
+    pktFileSize?: number;
   }) => Promise<void>;
   saveCustomChapter: (chapter: {
     id: string;
@@ -145,6 +190,7 @@ interface LMSContextValue {
     summary: string;
     detailedContent: string;
     objectives: string[];
+    status?: PublicationStatus;
   }) => Promise<void>;
   deleteCustomChapter: (id: string) => Promise<void>;
   saveCustomExercise: (exercise: {
@@ -157,6 +203,7 @@ interface LMSContextValue {
     correctAnswer: string;
     explanation: string;
     points: number;
+    status?: PublicationStatus;
   }) => Promise<void>;
   deleteCustomExercise: (id: string) => Promise<void>;
   publishAnnouncement: (data: {
@@ -164,8 +211,25 @@ interface LMSContextValue {
     body: string;
     category: AnnouncementItem['category'];
   }) => Promise<void>;
+  deleteAnnouncement: (id: string) => Promise<void>;
+  registerCourseResource: (resource: {
+    name: string;
+    format: string;
+    sizeBytes: number;
+    storagePath: string;
+    downloadURL: string;
+    category: ResourceCategory;
+    linkedLabId?: string;
+    linkedChapterId?: string;
+    isPublic: boolean;
+  }) => Promise<void>;
+  deleteCourseResource: (resource: StoredResource) => Promise<void>;
+  issueCertificateFromExam: (examResult: ExamResult) => Promise<CertificateRecord>;
+  verifyCertificateByCode: (code: string) => Promise<CertificateRecord | null>;
+  updateCertificateStatus: (code: string, status: CertificateStatus) => Promise<void>;
   loadAdminOverview: () => Promise<void>;
   updateLabReviewStatus: (submissionId: string, status: LabSubmissionStatus) => Promise<void>;
+  updateUserRole: (targetUid: string, role: UserRole) => Promise<void>;
 }
 
 const LMSContext = createContext<LMSContextValue | null>(null);
@@ -187,10 +251,14 @@ function mapFirebaseAuthError(error: unknown): string {
       return 'Cette adresse e-mail est déjà associée à un compte.';
     case 'auth/weak-password':
       return 'Le mot de passe doit contenir au moins 6 caractères.';
+    case 'auth/invalid-email':
+      return 'Adresse e-mail invalide.';
     case 'auth/operation-not-allowed':
       return 'La connexion par e-mail/mot de passe n’est pas encore activée dans la console Firebase (Authentication → Sign-in method). Utilisez la connexion Google ou activez ce fournisseur.';
     case 'auth/too-many-requests':
       return 'Trop de tentatives récentes. Patientez quelques instants avant de réessayer.';
+    case 'auth/unauthorized-domain':
+      return 'Ce domaine n’est pas autorisé dans la console Firebase (Authentication → Settings → Authorized domains).';
     default:
       return error instanceof Error ? error.message : 'Erreur d’authentification.';
   }
@@ -216,14 +284,19 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const [customChapters, setCustomChapters] = useState<Chapter[]>([]);
   const [customExercises, setCustomExercises] = useState<ExerciseItem[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [courseResources, setCourseResources] = useState<StoredResource[]>([]);
 
   const [progressMap, setProgressMap] = useState<Record<string, ChapterProgress>>(() => readLocalSnapshot().progress);
   const [attempts, setAttempts] = useState<ExerciseAttempt[]>(() => readLocalSnapshot().attempts);
   const [examResults, setExamResults] = useState<ExamResult[]>(() => readLocalSnapshot().examResults);
   const [labSubmissions, setLabSubmissions] = useState<Record<string, LabSubmission>>(() => readLocalSnapshot().labSubmissions);
+  const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
 
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   const [adminLabs, setAdminLabs] = useState<(LabSubmission & { id: string; userId: string })[]>([]);
+  const [adminCertificates, setAdminCertificates] = useState<CertificateRecord[]>([]);
+  const [adminExamResults, setAdminExamResults] = useState<(ExamResult & { userId: string })[]>([]);
+  const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -245,13 +318,12 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
 
   const clearError = useCallback(() => setLastError(null), []);
 
-  // Load public curriculum extensions (customChapters, customExercises, announcements)
   const loadPublicContent = useCallback(async () => {
     try {
       const [chapSnap, exSnap, annSnap] = await Promise.all([
-        getDocs(query(collection(db, 'customChapters'), limit(50))),
-        getDocs(query(collection(db, 'customExercises'), limit(100))),
-        getDocs(query(collection(db, 'announcements'), limit(20))),
+        getDocs(query(collection(db, 'customChapters'), limit(80))),
+        getDocs(query(collection(db, 'customExercises'), limit(150))),
+        getDocs(query(collection(db, 'announcements'), limit(30))),
       ]);
 
       const parsedChapters: Chapter[] = chapSnap.docs.map((d) => {
@@ -292,6 +364,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
           quiz: [],
           resources: [],
           isCustom: true,
+          status: (data.status as PublicationStatus) || 'published',
         };
       });
 
@@ -311,6 +384,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
           correctAnswer: String(data.correctAnswer ?? ''),
           explanation: String(data.explanation ?? ''),
           isCustom: true,
+          status: (data.status as PublicationStatus) || 'published',
         };
       });
 
@@ -336,7 +410,39 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Load authenticated user's profile and learning data
+  const loadCourseResources = useCallback(async () => {
+    if (!auth.currentUser) {
+      setCourseResources([]);
+      return;
+    }
+    try {
+      const resSnap = await getDocs(query(collection(db, 'courseResources'), limit(100)));
+      const list: StoredResource[] = resSnap.docs
+        .map((d) => {
+          const data = d.data();
+          const ts = data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : new Date().toISOString();
+          return {
+            id: d.id,
+            name: String(data.name ?? ''),
+            format: String(data.format ?? 'FILE'),
+            sizeBytes: Number(data.sizeBytes ?? 0),
+            storagePath: String(data.storagePath ?? ''),
+            downloadURL: String(data.downloadURL ?? ''),
+            category: (data.category as ResourceCategory) ?? 'support',
+            linkedLabId: data.linkedLabId ? String(data.linkedLabId) : undefined,
+            linkedChapterId: data.linkedChapterId ? String(data.linkedChapterId) : undefined,
+            ownerId: String(data.ownerId ?? ''),
+            isPublic: Boolean(data.isPublic),
+            createdAtIso: ts,
+          };
+        })
+        .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+      setCourseResources(list);
+    } catch {
+      // Silently ignore if rules deny or collection empty
+    }
+  }, []);
+
   const loadUserCloudData = useCallback(async (firebaseUser: User) => {
     setLoadingData(true);
     try {
@@ -405,11 +511,12 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       setProfile(userProfileData!);
       setIsAdmin(adminFlag || userProfileData!.role === 'admin');
 
-      const [progSnap, attSnap, examSnap, labSnap] = await Promise.all([
+      const [progSnap, attSnap, examSnap, labSnap, certSnap] = await Promise.all([
         getDocs(query(collection(db, 'progress'), where('userId', '==', uid), limit(100))),
-        getDocs(query(collection(db, 'exerciseAttempts'), where('userId', '==', uid), limit(100))),
-        getDocs(query(collection(db, 'examResults'), where('userId', '==', uid), limit(50))),
+        getDocs(query(collection(db, 'exerciseAttempts'), where('userId', '==', uid), limit(150))),
+        getDocs(query(collection(db, 'examResults'), where('userId', '==', uid), limit(60))),
         getDocs(query(collection(db, 'labSubmissions'), where('userId', '==', uid), limit(50))),
+        getDocs(query(collection(db, 'certificates'), where('userId', '==', uid), limit(30))),
       ]);
 
       const nextProg: Record<string, ChapterProgress> = {};
@@ -485,20 +592,50 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
           totalStepsCount: Number(data.totalStepsCount ?? 1),
           evidenceNotes: String(data.evidenceNotes ?? ''),
           pktFileName: data.pktFileName ? String(data.pktFileName) : undefined,
+          pktStoragePath: data.pktStoragePath ? String(data.pktStoragePath) : undefined,
+          pktDownloadURL: data.pktDownloadURL ? String(data.pktDownloadURL) : undefined,
+          pktFileSize: typeof data.pktFileSize === 'number' ? data.pktFileSize : undefined,
           updatedAtIso: ts,
         };
       });
+
+      const nextCerts: CertificateRecord[] = certSnap.docs
+        .map((d) => {
+          const data = d.data();
+          const ts = data.issuedAt?.toDate ? data.issuedAt.toDate().toISOString() : new Date().toISOString();
+          return {
+            id: d.id,
+            code: String(data.code ?? d.id),
+            userId: String(data.userId ?? ''),
+            recipientName: String(data.recipientName ?? ''),
+            specialtyId: data.specialtyId,
+            specialtyTitle: String(data.specialtyTitle ?? ''),
+            levelId: data.levelId,
+            levelTitle: String(data.levelTitle ?? ''),
+            trainingTitle: String(data.trainingTitle ?? ''),
+            score: Number(data.score ?? 0),
+            maxScore: Number(data.maxScore ?? 1),
+            percentage: Number(data.percentage ?? 0),
+            examResultId: String(data.examResultId ?? ''),
+            status: (data.status === 'revoked' ? 'revoked' : 'valid') as CertificateStatus,
+            issuer: String(data.issuer ?? 'RéseauLab Académie'),
+            issuedAtIso: ts,
+          };
+        })
+        .sort((a, b) => b.issuedAtIso.localeCompare(a.issuedAtIso));
 
       setProgressMap(nextProg);
       setAttempts(nextAttempts);
       setExamResults(nextExams);
       setLabSubmissions(nextLabs);
+      setCertificates(nextCerts);
+      await loadCourseResources();
     } catch (err) {
       setLastError(err instanceof Error ? err.message : 'Erreur lors du chargement du profil.');
     } finally {
       setLoadingData(false);
     }
-  }, []);
+  }, [loadCourseResources]);
 
   useEffect(() => {
     void loadPublicContent();
@@ -511,6 +648,11 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         setIsAdmin(false);
         setAdminUsers([]);
         setAdminLabs([]);
+        setAdminCertificates([]);
+        setAdminExamResults([]);
+        setAdminStats(null);
+        setCertificates([]);
+        setCourseResources([]);
         const local = readLocalSnapshot();
         setProgressMap(local.progress);
         setAttempts(local.attempts);
@@ -522,7 +664,6 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, [loadPublicContent, loadUserCloudData]);
 
-  // Persist guest snapshot when logged out
   useEffect(() => {
     if (!authReady || user) return;
     writeLocalSnapshot({
@@ -562,6 +703,11 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       if (displayName.trim()) {
         await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 120) });
       }
+      try {
+        await sendEmailVerification(cred.user);
+      } catch {
+        // Ignore if verification email throttled or disabled
+      }
     } catch (err) {
       const msg = mapFirebaseAuthError(err);
       setLastError(msg);
@@ -577,6 +723,24 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       const msg = mapFirebaseAuthError(err);
       setLastError(msg);
       throw new Error(msg);
+    }
+  }, []);
+
+  const sendVerificationEmailToUser = useCallback(async () => {
+    if (!auth.currentUser) throw new Error('Vous devez être connecté.');
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  }, []);
+
+  const refreshAuthUser = useCallback(async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    setUser(auth.currentUser);
+    if (auth.currentUser.emailVerified && auth.currentUser.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+      setIsAdmin(true);
     }
   }, []);
 
@@ -694,7 +858,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         userAnswer: params.userAnswer.slice(0, 500),
         createdAtIso: new Date().toISOString(),
       };
-      setAttempts((prev) => [attempt, ...prev].slice(0, 100));
+      setAttempts((prev) => [attempt, ...prev].slice(0, 150));
 
       if (user) {
         try {
@@ -728,7 +892,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         ...result,
         createdAtIso: new Date().toISOString(),
       };
-      setExamResults((prev) => [entry, ...prev].slice(0, 50));
+      setExamResults((prev) => [entry, ...prev].slice(0, 60));
 
       if (user) {
         try {
@@ -769,6 +933,9 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       totalStepsCount: number;
       evidenceNotes: string;
       pktFileName?: string;
+      pktStoragePath?: string;
+      pktDownloadURL?: string;
+      pktFileSize?: number;
     }) => {
       const existingSub = labSubmissions[params.labId];
       const next: LabSubmission = {
@@ -779,7 +946,10 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         completedStepsCount: params.completedStepsCount,
         totalStepsCount: Math.max(1, params.totalStepsCount),
         evidenceNotes: params.evidenceNotes.slice(0, 2000),
-        pktFileName: params.pktFileName?.slice(0, 160),
+        pktFileName: params.pktFileName?.slice(0, 160) ?? existingSub?.pktFileName,
+        pktStoragePath: params.pktStoragePath?.slice(0, 400) ?? existingSub?.pktStoragePath,
+        pktDownloadURL: params.pktDownloadURL?.slice(0, 1000) ?? existingSub?.pktDownloadURL,
+        pktFileSize: params.pktFileSize ?? existingSub?.pktFileSize,
         updatedAtIso: new Date().toISOString(),
       };
       setLabSubmissions((prev) => ({ ...prev, [params.labId]: next }));
@@ -795,6 +965,9 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             };
             if (next.pktFileName) payload.pktFileName = next.pktFileName;
+            if (next.pktStoragePath) payload.pktStoragePath = next.pktStoragePath;
+            if (next.pktDownloadURL) payload.pktDownloadURL = next.pktDownloadURL;
+            if (typeof next.pktFileSize === 'number') payload.pktFileSize = next.pktFileSize;
             await updateDoc(doc(db, 'labSubmissions', docId), payload);
           } else {
             const payload: Record<string, unknown> = {
@@ -809,6 +982,9 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             };
             if (next.pktFileName) payload.pktFileName = next.pktFileName;
+            if (next.pktStoragePath) payload.pktStoragePath = next.pktStoragePath;
+            if (next.pktDownloadURL) payload.pktDownloadURL = next.pktDownloadURL;
+            if (typeof next.pktFileSize === 'number') payload.pktFileSize = next.pktFileSize;
             await setDoc(doc(db, 'labSubmissions', docId), payload);
           }
         } catch (err) {
@@ -832,6 +1008,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       summary: string;
       detailedContent: string;
       objectives: string[];
+      status?: PublicationStatus;
     }) => {
       if (!user || !isAdmin) throw new Error('Droits administrateur requis.');
       const id = sanitizeId(input.id || `ch_${Date.now()}`);
@@ -847,6 +1024,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
           summary: input.summary.trim().slice(0, 1000),
           detailedContent: input.detailedContent.trim().slice(0, 12000),
           objectives: input.objectives.slice(0, 10).map((o) => o.trim()).filter(Boolean),
+          status: input.status ?? 'published',
           authorId: user.uid,
           updatedAt: serverTimestamp(),
         });
@@ -882,6 +1060,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       correctAnswer: string;
       explanation: string;
       points: number;
+      status?: PublicationStatus;
     }) => {
       if (!user || !isAdmin) throw new Error('Droits administrateur requis.');
       const id = sanitizeId(input.id || `ex_${Date.now()}`);
@@ -896,6 +1075,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
           correctAnswer: input.correctAnswer.trim().slice(0, 500),
           explanation: input.explanation.trim().slice(0, 1500),
           points: Math.max(1, Math.min(50, Math.round(input.points))),
+          status: input.status ?? 'published',
           authorId: user.uid,
           updatedAt: serverTimestamp(),
         });
@@ -941,50 +1121,349 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     [user, isAdmin, loadPublicContent]
   );
 
+  const deleteAnnouncement = useCallback(
+    async (id: string) => {
+      if (!user || !isAdmin) throw new Error('Droits administrateur requis.');
+      try {
+        await deleteDoc(doc(db, 'announcements', id));
+        await loadPublicContent();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `announcements/${id}`);
+      }
+    },
+    [user, isAdmin, loadPublicContent]
+  );
+
+  const registerCourseResource = useCallback(
+    async (resource: {
+      name: string;
+      format: string;
+      sizeBytes: number;
+      storagePath: string;
+      downloadURL: string;
+      category: ResourceCategory;
+      linkedLabId?: string;
+      linkedChapterId?: string;
+      isPublic: boolean;
+    }) => {
+      if (!user || !isAdmin) throw new Error('Droits administrateur requis.');
+      const id = sanitizeId(`res_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      try {
+        const payload: Record<string, unknown> = {
+          id,
+          name: resource.name.trim().slice(0, 160),
+          format: resource.format.trim().slice(0, 16),
+          sizeBytes: resource.sizeBytes,
+          storagePath: resource.storagePath.slice(0, 400),
+          downloadURL: resource.downloadURL.slice(0, 1000),
+          category: resource.category,
+          ownerId: user.uid,
+          isPublic: resource.isPublic,
+          createdAt: serverTimestamp(),
+        };
+        if (resource.linkedLabId) payload.linkedLabId = sanitizeId(resource.linkedLabId);
+        if (resource.linkedChapterId) payload.linkedChapterId = sanitizeId(resource.linkedChapterId);
+        await setDoc(doc(db, 'courseResources', id), payload);
+        await loadCourseResources();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `courseResources/${id}`);
+      }
+    },
+    [user, isAdmin, loadCourseResources]
+  );
+
+  const deleteCourseResource = useCallback(
+    async (resource: StoredResource) => {
+      if (!user || !isAdmin) throw new Error('Droits administrateur requis.');
+      try {
+        await deleteFileFromStorage(resource.storagePath);
+      } catch {
+        // Proceed to clean metadata even if file already removed manually
+      }
+      try {
+        await deleteDoc(doc(db, 'courseResources', resource.id));
+        await loadCourseResources();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `courseResources/${resource.id}`);
+      }
+    },
+    [user, isAdmin, loadCourseResources]
+  );
+
+  // Certificates backed by real passed final exams in Firestore
+  const issueCertificateFromExam = useCallback(
+    async (examResult: ExamResult): Promise<CertificateRecord> => {
+      if (!user || !profile) {
+        throw new Error('Connectez-vous à votre compte RéseauLab pour émettre une attestation vérifiable.');
+      }
+      if (examResult.format !== 'final' || !examResult.passed) {
+        throw new Error('Seul un examen final réussi permet de générer une attestation de réussite.');
+      }
+      const existingCert = certificates.find((c) => c.examResultId === examResult.id);
+      if (existingCert) return existingCert;
+
+      const code = generateCertificateCode();
+      const spMeta =
+        examResult.specialtyId === 'all'
+          ? { title: 'Parcours complet Multi-spécialités' }
+          : SPECIALTIES.find((s) => s.id === examResult.specialtyId) ?? { title: examResult.specialtyId };
+      const lvlMeta =
+        examResult.levelId === 'all'
+          ? { title: 'Tous niveaux (1 à 4)' }
+          : LEVELS.find((l) => l.id === examResult.levelId) ?? { title: examResult.levelId };
+
+      const record: CertificateRecord = {
+        id: code,
+        code,
+        userId: user.uid,
+        recipientName: profile.displayName,
+        specialtyId: examResult.specialtyId,
+        specialtyTitle: spMeta.title.slice(0, 120),
+        levelId: examResult.levelId,
+        levelTitle: lvlMeta.title.slice(0, 120),
+        trainingTitle: examResult.title.slice(0, 160),
+        score: examResult.score,
+        maxScore: examResult.maxScore,
+        percentage: examResult.percentage,
+        examResultId: examResult.id,
+        status: 'valid',
+        issuer: 'RéseauLab Académie Numérique',
+        issuedAtIso: new Date().toISOString(),
+      };
+
+      try {
+        await setDoc(doc(db, 'certificates', code), {
+          id: record.id,
+          code: record.code,
+          userId: record.userId,
+          recipientName: record.recipientName,
+          specialtyId: record.specialtyId,
+          specialtyTitle: record.specialtyTitle,
+          levelId: record.levelId,
+          levelTitle: record.levelTitle,
+          trainingTitle: record.trainingTitle,
+          score: record.score,
+          maxScore: record.maxScore,
+          percentage: record.percentage,
+          examResultId: record.examResultId,
+          status: 'valid',
+          issuer: record.issuer,
+          issuedAt: serverTimestamp(),
+        });
+        setCertificates((prev) => [record, ...prev]);
+        return record;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `certificates/${code}`);
+      }
+    },
+    [user, profile, certificates]
+  );
+
+  const verifyCertificateByCode = useCallback(async (rawCode: string): Promise<CertificateRecord | null> => {
+    const code = rawCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{6,64}$/.test(code)) return null;
+    try {
+      const snap = await getDoc(doc(db, 'certificates', code));
+      if (!snap.exists()) return null;
+      const data = snap.data();
+      const ts = data.issuedAt?.toDate ? data.issuedAt.toDate().toISOString() : new Date().toISOString();
+      return {
+        id: snap.id,
+        code: String(data.code ?? snap.id),
+        userId: String(data.userId ?? ''),
+        recipientName: String(data.recipientName ?? ''),
+        specialtyId: data.specialtyId,
+        specialtyTitle: String(data.specialtyTitle ?? ''),
+        levelId: data.levelId,
+        levelTitle: String(data.levelTitle ?? ''),
+        trainingTitle: String(data.trainingTitle ?? ''),
+        score: Number(data.score ?? 0),
+        maxScore: Number(data.maxScore ?? 1),
+        percentage: Number(data.percentage ?? 0),
+        examResultId: String(data.examResultId ?? ''),
+        status: data.status === 'revoked' ? 'revoked' : 'valid',
+        issuer: String(data.issuer ?? 'RéseauLab Académie Numérique'),
+        issuedAtIso: ts,
+      };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const updateCertificateStatus = useCallback(
+    async (code: string, status: CertificateStatus) => {
+      if (!user || !isAdmin) throw new Error('Droits administrateur requis.');
+      try {
+        await updateDoc(doc(db, 'certificates', code), { status });
+        setAdminCertificates((prev) => prev.map((c) => (c.code === code ? { ...c, status } : c)));
+        setCertificates((prev) => prev.map((c) => (c.code === code ? { ...c, status } : c)));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `certificates/${code}`);
+      }
+    },
+    [user, isAdmin]
+  );
+
   const loadAdminOverview = useCallback(async () => {
     if (!user || !isAdmin) return;
     try {
-      const [uSnap, lSnap] = await Promise.all([
-        getDocs(query(collection(db, 'users'), limit(50))),
-        getDocs(query(collection(db, 'labSubmissions'), limit(50))),
+      const [uSnap, lSnap, eSnap, aSnap, pSnap, cSnap] = await Promise.all([
+        getDocs(query(collection(db, 'users'), limit(100))),
+        getDocs(query(collection(db, 'labSubmissions'), limit(100))),
+        getDocs(query(collection(db, 'examResults'), limit(150))),
+        getDocs(query(collection(db, 'exerciseAttempts'), limit(200))),
+        getDocs(query(collection(db, 'progress'), limit(200))),
+        getDocs(query(collection(db, 'certificates'), limit(100))),
       ]);
-      setAdminUsers(
-        uSnap.docs.map((d) => {
+
+      const usersList: UserProfile[] = uSnap.docs.map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid ?? d.id),
+          displayName: String(data.displayName ?? ''),
+          email: String(data.email ?? ''),
+          role: data.role === 'admin' ? 'admin' : 'student',
+          targetSpecialty: data.targetSpecialty ?? 'reseaux',
+          weeklyGoalHours: Number(data.weeklyGoalHours ?? 6),
+          bio: data.bio ? String(data.bio) : '',
+        };
+      });
+
+      const labsList = lSnap.docs.map((d) => {
+        const data = d.data();
+        const ts = data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : new Date().toISOString();
+        return {
+          id: d.id,
+          userId: String(data.userId ?? ''),
+          labId: String(data.labId ?? ''),
+          specialtyId: data.specialtyId,
+          levelId: data.levelId,
+          status: data.status,
+          completedStepsCount: Number(data.completedStepsCount ?? 0),
+          totalStepsCount: Number(data.totalStepsCount ?? 1),
+          evidenceNotes: String(data.evidenceNotes ?? ''),
+          pktFileName: data.pktFileName ? String(data.pktFileName) : undefined,
+          pktStoragePath: data.pktStoragePath ? String(data.pktStoragePath) : undefined,
+          pktDownloadURL: data.pktDownloadURL ? String(data.pktDownloadURL) : undefined,
+          pktFileSize: typeof data.pktFileSize === 'number' ? data.pktFileSize : undefined,
+          updatedAtIso: ts,
+        };
+      });
+
+      const examsList: (ExamResult & { userId: string })[] = eSnap.docs
+        .map((d) => {
           const data = d.data();
-          return {
-            uid: String(data.uid ?? d.id),
-            displayName: String(data.displayName ?? ''),
-            email: String(data.email ?? ''),
-            role: data.role === 'admin' ? 'admin' : 'student',
-            targetSpecialty: data.targetSpecialty ?? 'reseaux',
-            weeklyGoalHours: Number(data.weeklyGoalHours ?? 6),
-            bio: data.bio ? String(data.bio) : '',
-          };
-        })
-      );
-      setAdminLabs(
-        lSnap.docs.map((d) => {
-          const data = d.data();
-          const ts = data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : new Date().toISOString();
+          const ts = data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : new Date().toISOString();
           return {
             id: d.id,
             userId: String(data.userId ?? ''),
-            labId: String(data.labId ?? ''),
             specialtyId: data.specialtyId,
             levelId: data.levelId,
-            status: data.status,
-            completedStepsCount: Number(data.completedStepsCount ?? 0),
-            totalStepsCount: Number(data.totalStepsCount ?? 1),
-            evidenceNotes: String(data.evidenceNotes ?? ''),
-            pktFileName: data.pktFileName ? String(data.pktFileName) : undefined,
-            updatedAtIso: ts,
+            format: data.format,
+            title: String(data.title ?? ''),
+            score: Number(data.score ?? 0),
+            maxScore: Number(data.maxScore ?? 1),
+            percentage: Number(data.percentage ?? 0),
+            passed: Boolean(data.passed),
+            passThreshold: Number(data.passThreshold ?? 70),
+            durationSeconds: Number(data.durationSeconds ?? 0),
+            timeLimitSeconds: Number(data.timeLimitSeconds ?? 600),
+            totalQuestions: Number(data.totalQuestions ?? 0),
+            correctCount: Number(data.correctCount ?? 0),
+            flaggedCount: Number(data.flaggedCount ?? 0),
+            createdAtIso: ts,
           };
         })
-      );
+        .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+
+      const certsList: CertificateRecord[] = cSnap.docs
+        .map((d) => {
+          const data = d.data();
+          const ts = data.issuedAt?.toDate ? data.issuedAt.toDate().toISOString() : new Date().toISOString();
+          return {
+            id: d.id,
+            code: String(data.code ?? d.id),
+            userId: String(data.userId ?? ''),
+            recipientName: String(data.recipientName ?? ''),
+            specialtyId: data.specialtyId,
+            specialtyTitle: String(data.specialtyTitle ?? ''),
+            levelId: data.levelId,
+            levelTitle: String(data.levelTitle ?? ''),
+            trainingTitle: String(data.trainingTitle ?? ''),
+            score: Number(data.score ?? 0),
+            maxScore: Number(data.maxScore ?? 1),
+            percentage: Number(data.percentage ?? 0),
+            examResultId: String(data.examResultId ?? ''),
+            status: (data.status === 'revoked' ? 'revoked' : 'valid') as CertificateStatus,
+            issuer: String(data.issuer ?? 'RéseauLab Académie Numérique'),
+            issuedAtIso: ts,
+          };
+        })
+        .sort((a, b) => b.issuedAtIso.localeCompare(a.issuedAtIso));
+
+      const allAttempts = aSnap.docs.map((d) => d.data());
+      const allProgress = pSnap.docs.map((d) => d.data());
+
+      const avgExamScore =
+        examsList.length > 0
+          ? Math.round(examsList.reduce((sum, r) => sum + r.percentage, 0) / examsList.length)
+          : null;
+      const passedExamResults = examsList.filter((r) => r.passed).length;
+      const correctExerciseAttempts = allAttempts.filter((a) => Boolean(a.isCorrect)).length;
+      const totalCompletedChapters = allProgress.filter((p) => p.status === 'completed').length;
+
+      const bySpecialty = SPECIALTIES.map((sp) => {
+        const spExams = examsList.filter((r) => r.specialtyId === sp.id);
+        const spCompleted = allProgress.filter((p) => p.specialtyId === sp.id && p.status === 'completed').length;
+        const passRate =
+          spExams.length > 0
+            ? Math.round((spExams.filter((r) => r.passed).length / spExams.length) * 100)
+            : null;
+        return {
+          id: sp.id,
+          name: sp.shortTitle,
+          completedChapters: spCompleted,
+          examCount: spExams.length,
+          passRate,
+        };
+      });
+
+      const userScoreAgg = new Map<string, { sum: number; count: number }>();
+      examsList.forEach((r) => {
+        const curr = userScoreAgg.get(r.userId) ?? { sum: 0, count: 0 };
+        userScoreAgg.set(r.userId, { sum: curr.sum + r.percentage, count: curr.count + 1 });
+      });
+      const strugglingUsers = usersList
+        .map((u) => {
+          const agg = userScoreAgg.get(u.uid);
+          if (!agg) return null;
+          const avg = Math.round(agg.sum / agg.count);
+          if (avg >= 60) return null;
+          return { uid: u.uid, displayName: u.displayName, email: u.email, avgScore: avg, attemptsCount: agg.count };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .sort((a, b) => a.avgScore - b.avgScore);
+
+      setAdminUsers(usersList);
+      setAdminLabs(labsList);
+      setAdminExamResults(examsList);
+      setAdminCertificates(certsList);
+      setAdminStats({
+        totalUsers: usersList.length,
+        totalExamResults: examsList.length,
+        passedExamResults,
+        avgExamScore,
+        totalExerciseAttempts: allAttempts.length,
+        correctExerciseAttempts,
+        totalCompletedChapters,
+        bySpecialty,
+        strugglingUsers,
+      });
+      await loadCourseResources();
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, 'admin_overview');
     }
-  }, [user, isAdmin]);
+  }, [user, isAdmin, loadCourseResources]);
 
   const updateLabReviewStatus = useCallback(
     async (submissionId: string, status: LabSubmissionStatus) => {
@@ -1002,8 +1481,48 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     [user, isAdmin, loadAdminOverview]
   );
 
-  const chapters = useMemo(() => [...STATIC_CHAPTERS, ...customChapters], [customChapters]);
-  const exercises = useMemo(() => [...EXERCISES_BANK, ...customExercises], [customExercises]);
+  const updateUserRole = useCallback(
+    async (targetUid: string, role: UserRole) => {
+      if (!user || !isAdmin) throw new Error('Droits administrateur requis.');
+      try {
+        const target = adminUsers.find((u) => u.uid === targetUid);
+        await updateDoc(doc(db, 'users', targetUid), {
+          role,
+          updatedAt: serverTimestamp(),
+        });
+        if (role === 'admin' && target) {
+          await setDoc(doc(db, 'admins', targetUid), {
+            uid: target.uid,
+            displayName: target.displayName,
+            email: target.email,
+            role: 'admin',
+            targetSpecialty: target.targetSpecialty,
+            weeklyGoalHours: target.weeklyGoalHours,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (role === 'student') {
+          await deleteDoc(doc(db, 'admins', targetUid));
+        }
+        await loadAdminOverview();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+      }
+    },
+    [user, isAdmin, adminUsers, loadAdminOverview]
+  );
+
+  const allChapters = useMemo(() => [...STATIC_CHAPTERS, ...customChapters], [customChapters]);
+  const allExercises = useMemo(() => [...EXERCISES_BANK, ...customExercises], [customExercises]);
+
+  const chapters = useMemo(
+    () => allChapters.filter((c) => !c.status || c.status === 'published'),
+    [allChapters]
+  );
+  const exercises = useMemo(
+    () => allExercises.filter((e) => !e.status || e.status === 'published'),
+    [allExercises]
+  );
 
   const value: LMSContextValue = {
     authReady,
@@ -1014,14 +1533,21 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     theme,
     toggleTheme,
     chapters,
+    allChapters,
     exercises,
+    allExercises,
     announcements,
+    courseResources,
     progressMap,
     attempts,
     examResults,
     labSubmissions,
+    certificates,
     adminUsers,
     adminLabs,
+    adminCertificates,
+    adminExamResults,
+    adminStats,
     loadingData,
     lastError,
     clearError,
@@ -1029,6 +1555,8 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     signInWithEmail,
     registerWithEmail,
     sendPasswordReset,
+    sendVerificationEmailToUser,
+    refreshAuthUser,
     logout,
     updateUserProfile,
     recordChapterProgress,
@@ -1040,8 +1568,15 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     saveCustomExercise,
     deleteCustomExercise,
     publishAnnouncement,
+    deleteAnnouncement,
+    registerCourseResource,
+    deleteCourseResource,
+    issueCertificateFromExam,
+    verifyCertificateByCode,
+    updateCertificateStatus,
     loadAdminOverview,
     updateLabReviewStatus,
+    updateUserRole,
   };
 
   return <LMSContext.Provider value={value}>{children}</LMSContext.Provider>;

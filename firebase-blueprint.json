@@ -91,6 +91,9 @@
         "totalStepsCount": { "type": "number" },
         "evidenceNotes": { "type": "string", "maxLength": 2000 },
         "pktFileName": { "type": "string", "maxLength": 160 },
+        "pktStoragePath": { "type": "string", "maxLength": 400 },
+        "pktDownloadURL": { "type": "string", "maxLength": 1000 },
+        "pktFileSize": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "labId", "specialtyId", "levelId", "status", "completedStepsCount", "totalStepsCount", "evidenceNotes", "updatedAt"]
@@ -110,6 +113,7 @@
         "summary": { "type": "string", "minLength": 10, "maxLength": 1000 },
         "detailedContent": { "type": "string", "minLength": 20, "maxLength": 12000 },
         "objectives": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -129,6 +133,7 @@
         "correctAnswer": { "type": "string", "minLength": 1, "maxLength": 500 },
         "explanation": { "type": "string", "minLength": 5, "maxLength": 1500 },
         "points": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -147,6 +152,50 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "body", "category", "authorId", "createdAt"]
+    },
+    "StoredResource": {
+      "title": "StoredResource",
+      "description": "Métadonnées des fichiers PDF, Packet Tracer (.pkt) et supports stockés sur Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "format": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "sizeBytes": { "type": "number" },
+        "storagePath": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "downloadURL": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["pkt", "pdf", "support", "image"] },
+        "linkedLabId": { "type": "string", "maxLength": 128 },
+        "linkedChapterId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "format", "sizeBytes", "storagePath", "downloadURL", "category", "ownerId", "isPublic", "createdAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Attestation de réussite RéseauLab adossée à un examen final réussi.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[A-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer", "all"] },
+        "specialtyTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "levelId": { "type": "string", "enum": ["fondamentaux", "intermediaire", "avance", "expert", "all"] },
+        "levelTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "trainingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "percentage": { "type": "number" },
+        "examResultId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["valid", "revoked"] },
+        "issuer": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "issuedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "userId", "recipientName", "specialtyId", "specialtyTitle", "levelId", "levelTitle", "trainingTitle", "score", "maxScore", "percentage", "examResultId", "status", "issuer", "issuedAt"]
     }
   },
   "firestore": {
@@ -185,6 +234,14 @@
     "/announcements/{announcementId}": {
       "schema": { "$ref": "Announcement" },
       "description": "Annonces pédagogiques diffusées dans la plateforme."
+    },
+    "/courseResources/{resourceId}": {
+      "schema": { "$ref": "StoredResource" },
+      "description": "Ressources pédagogiques téléversées dans Firebase Storage."
+    },
+    "/certificates/{certCode}": {
+      "schema": { "$ref": "Certificate" },
+      "description": "Attestations de réussite RéseauLab vérifiables publiquement par code unique."
     }
   }
 }

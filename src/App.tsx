@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppPage, SpecialtyId } from './types/lms.ts';
-import { LMSProvider } from './context/LMSContext.tsx';
+import { AIContextPayload, AIMode, AppPage, LevelId, SpecialtyId } from './types/lms.ts';
+import { LMSProvider, useLMS } from './context/LMSContext.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { AppShell } from './components/AppShell.tsx';
+import { AppShell, NavigateOptions } from './components/AppShell.tsx';
+import { ReseauLabAI } from './components/ReseauLabAI.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { AuthPage } from './pages/AuthPages.tsx';
 import { CatalogPage, SpecialtyPage } from './pages/CatalogPages.tsx';
@@ -15,51 +16,140 @@ import { DashboardPage } from './pages/DashboardPage.tsx';
 import { ResultsPage } from './pages/ResultsPage.tsx';
 import { ProfilePage } from './pages/ProfilePage.tsx';
 import { AdminPage } from './pages/AdminPage.tsx';
+import { CompetenciesPage } from './pages/CompetenciesPage.tsx';
+import { RevisionsPage } from './pages/RevisionsPage.tsx';
+import { CertificatesPage, VerifyCertificatePage } from './pages/CertificatesPage.tsx';
+import { NotFoundPage } from './pages/NotFoundPage.tsx';
+import { buildPath, parseRoute, PROTECTED_PAGES, RouteState } from './utils/router.ts';
+
+const PAGE_TITLES: Record<AppPage, string> = {
+  home: 'RéseauLab — Apprendre. Pratiquer. Maîtriser.',
+  login: 'Connexion — RéseauLab',
+  register: 'Inscription — RéseauLab',
+  dashboard: 'Tableau de bord — RéseauLab',
+  catalog: 'Catalogue des formations — RéseauLab',
+  specialty: 'Spécialité — RéseauLab',
+  course: 'Cours — RéseauLab',
+  exercises: 'Exercices — RéseauLab',
+  'ip-lab': 'Calculateur IPv4/CIDR/VLSM/IPv6 — RéseauLab',
+  exams: 'Examens chronométrés — RéseauLab',
+  labs: 'Laboratoires & TP Packet Tracer — RéseauLab',
+  projects: 'Mini-projets — RéseauLab',
+  competencies: 'Compétences — RéseauLab',
+  revisions: 'Révisions intelligentes — RéseauLab',
+  certificates: 'Attestations PDF — RéseauLab',
+  'verify-certificate': 'Vérifier une attestation — RéseauLab',
+  results: 'Résultats & historique — RéseauLab',
+  profile: 'Profil étudiant — RéseauLab',
+  admin: 'Administration — RéseauLab',
+  'not-found': 'Page introuvable — RéseauLab',
+};
 
 function ReseauLabRouter() {
-  const [currentPage, setCurrentPage] = useState<AppPage>('home');
-  const [selectedSpecialty, setSelectedSpecialty] = useState<SpecialtyId>('reseaux');
-  const [exerciseSpecialty, setExerciseSpecialty] = useState<SpecialtyId | 'all'>('all');
-  const [labSpecialty, setLabSpecialty] = useState<SpecialtyId | 'all'>('all');
-  const [selectedChapterId, setSelectedChapterId] = useState<string>('net-f-01');
-  const [selectedLabId, setSelectedLabId] = useState<string | undefined>(undefined);
+  const { authReady, user } = useLMS();
+  const [route, setRoute] = useState<RouteState>(() =>
+    parseRoute(window.location.pathname, window.location.search)
+  );
+  const [examActive, setExamActive] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMode, setAiMode] = useState<AIMode>('apprendre');
+  const [aiContext, setAiContext] = useState<AIContextPayload>({});
+
+  const currentPage: AppPage = route.page;
+  const selectedSpecialty: SpecialtyId = route.specialtyId ?? 'reseaux';
+  const exerciseSpecialty: SpecialtyId | 'all' = route.specialtyId ?? 'all';
+  const labSpecialty: SpecialtyId | 'all' = route.specialtyId ?? 'all';
+  const selectedChapterId: string = route.chapterId ?? 'net-f-01';
+  const selectedLabId: string | undefined = route.labId;
+  const certCode: string = route.certCode ?? '';
+
+  const applyRoute = useCallback((nextPath: string, replace = false) => {
+    const url = new URL(nextPath, window.location.origin);
+    if (replace) {
+      window.history.replaceState(null, '', url.pathname + url.search);
+    } else if (window.location.pathname + window.location.search !== url.pathname + url.search) {
+      window.history.pushState(null, '', url.pathname + url.search);
+    }
+    setRoute(parseRoute(url.pathname, url.search));
+  }, []);
 
   const handleNavigate = useCallback(
-    (page: AppPage, opts?: { specialtyId?: SpecialtyId; chapterId?: string; labId?: string }) => {
-      if (opts?.specialtyId) {
-        setSelectedSpecialty(opts.specialtyId);
-        if (page === 'exercises') {
-          setExerciseSpecialty(opts.specialtyId);
-        }
-        if (page === 'labs' || page === 'projects') {
-          setLabSpecialty(opts.specialtyId);
-        }
-      } else if (page === 'exercises') {
-        setExerciseSpecialty('all');
-      } else if (page === 'labs' || page === 'projects') {
-        setLabSpecialty('all');
+    (page: AppPage, opts?: NavigateOptions) => {
+      if (page !== 'exams') {
+        setExamActive(false);
       }
-      if (opts?.chapterId) {
-        setSelectedChapterId(opts.chapterId);
-      }
-      if (opts?.labId) {
-        setSelectedLabId(opts.labId);
-      }
-      setCurrentPage(page);
+      const path = buildPath(page, opts);
+      applyRoute(path);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    []
+    [applyRoute]
   );
+
+  const handleAuthSuccess = useCallback(
+    (redirect?: string) => {
+      if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.includes('\\')) {
+        applyRoute(redirect, true);
+      } else {
+        applyRoute(buildPath('dashboard'), true);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [applyRoute]
+  );
+
+  const openAI = useCallback(
+    (mode: AIMode = 'apprendre', context: AIContextPayload = {}) => {
+      if (examActive) return;
+      setAiMode(mode);
+      setAiContext(context);
+      setAiOpen(true);
+    },
+    [examActive]
+  );
+
+  // Sync browser Back / Forward buttons
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Protect private routes once Firebase Auth is ready
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user && PROTECTED_PAGES.has(currentPage)) {
+      const target = window.location.pathname + window.location.search;
+      applyRoute(buildPath('login', { redirectAfterAuth: target }), true);
+    }
+  }, [authReady, user, currentPage, applyRoute]);
+
+  // Close AI drawer automatically if an exam starts
+  useEffect(() => {
+    if (examActive && aiOpen) {
+      setAiOpen(false);
+    }
+  }, [examActive, aiOpen]);
+
+  // Update HTML document title per route
+  useEffect(() => {
+    document.title = PAGE_TITLES[currentPage] ?? 'RéseauLab';
+  }, [currentPage]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (currentPage === 'login' || currentPage === 'register')) {
-        handleNavigate('home');
+      if (e.key === 'Escape') {
+        if (aiOpen) {
+          setAiOpen(false);
+        } else if (currentPage === 'login' || currentPage === 'register') {
+          handleNavigate('home');
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentPage, handleNavigate]);
+  }, [aiOpen, currentPage, handleNavigate]);
 
   let content = <HomePage onNavigate={handleNavigate} />;
   switch (currentPage) {
@@ -67,37 +157,106 @@ function ReseauLabRouter() {
       content = <HomePage onNavigate={handleNavigate} />;
       break;
     case 'login':
-      content = <AuthPage mode="login" onNavigate={handleNavigate} />;
+      content = (
+        <AuthPage
+          mode="login"
+          redirectAfterAuth={route.redirectAfterAuth}
+          onNavigate={handleNavigate}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      );
       break;
     case 'register':
-      content = <AuthPage mode="register" onNavigate={handleNavigate} />;
+      content = (
+        <AuthPage
+          mode="register"
+          redirectAfterAuth={route.redirectAfterAuth}
+          onNavigate={handleNavigate}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      );
       break;
     case 'dashboard':
-      content = <DashboardPage onNavigate={handleNavigate} />;
+      content = <DashboardPage onNavigate={handleNavigate} onOpenAI={openAI} />;
       break;
     case 'catalog':
       content = <CatalogPage onNavigate={handleNavigate} />;
       break;
     case 'specialty':
-      content = <SpecialtyPage specialtyId={selectedSpecialty} onNavigate={handleNavigate} />;
+      content = (
+        <SpecialtyPage
+          specialtyId={selectedSpecialty}
+          onNavigate={handleNavigate}
+        />
+      );
       break;
     case 'course':
-      content = <CourseReaderPage chapterId={selectedChapterId} onNavigate={handleNavigate} />;
+      content = (
+        <CourseReaderPage
+          chapterId={selectedChapterId}
+          onNavigate={handleNavigate}
+          onOpenAI={openAI}
+        />
+      );
       break;
     case 'exercises':
-      content = <ExercisesPage initialSpecialty={exerciseSpecialty} onNavigate={handleNavigate} />;
+      content = (
+        <ExercisesPage
+          initialSpecialty={exerciseSpecialty}
+          onNavigate={handleNavigate}
+          onOpenAI={openAI}
+        />
+      );
       break;
     case 'ip-lab':
       content = <IPLabPage />;
       break;
     case 'exams':
-      content = <ExamsPage onNavigate={handleNavigate} />;
+      content = (
+        <ExamsPage
+          onNavigate={handleNavigate}
+          onExamActiveChange={setExamActive}
+        />
+      );
       break;
     case 'labs':
-      content = <LabsPage mode="labs" initialLabId={selectedLabId} initialSpecialty={labSpecialty} />;
+      content = (
+        <LabsPage
+          mode="labs"
+          initialLabId={selectedLabId}
+          initialSpecialty={labSpecialty}
+          onSelectLab={(labId) => applyRoute(buildPath('labs', { labId }))}
+          onOpenAI={openAI}
+        />
+      );
       break;
     case 'projects':
-      content = <LabsPage mode="projects" initialLabId={selectedLabId} initialSpecialty={labSpecialty} />;
+      content = (
+        <LabsPage
+          mode="projects"
+          initialLabId={selectedLabId}
+          initialSpecialty={labSpecialty}
+          onSelectLab={(labId) => applyRoute(buildPath('projects', { labId }))}
+          onOpenAI={openAI}
+        />
+      );
+      break;
+    case 'competencies':
+      content = (
+        <CompetenciesPage
+          initialSpecialty={route.specialtyId ?? 'all'}
+          onNavigate={handleNavigate}
+        />
+      );
+      break;
+    case 'revisions':
+      content = <RevisionsPage onNavigate={handleNavigate} />;
+      break;
+    case 'certificates':
+      content = <CertificatesPage onNavigate={handleNavigate} />;
+      break;
+    case 'verify-certificate':
+      content = <VerifyCertificatePage initialCode={certCode} onNavigate={handleNavigate} />;
       break;
     case 'results':
       content = <ResultsPage onNavigate={handleNavigate} />;
@@ -108,12 +267,33 @@ function ReseauLabRouter() {
     case 'admin':
       content = <AdminPage />;
       break;
+    case 'not-found':
+      content = <NotFoundPage onNavigate={handleNavigate} />;
+      break;
   }
 
+  // Keep TS happy if levelId is ever used for future route enhancements
+  const _levelId: LevelId | undefined = route.levelId;
+  void _levelId;
+
   return (
-    <AppShell currentPage={currentPage} onNavigate={handleNavigate}>
-      {content}
-    </AppShell>
+    <>
+      <AppShell
+        currentPage={currentPage}
+        onNavigate={handleNavigate}
+        onOpenAI={() => openAI('apprendre', {})}
+        examActive={examActive}
+      >
+        {content}
+      </AppShell>
+      <ReseauLabAI
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        defaultMode={aiMode}
+        context={aiContext}
+        examActive={examActive}
+      />
+    </>
   );
 }
 

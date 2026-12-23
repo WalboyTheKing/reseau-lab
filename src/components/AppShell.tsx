@@ -7,24 +7,39 @@ import {
   Calculator,
   ClipboardCheck,
   Code2,
+  FileBadge2,
   FlaskConical,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
+  RotateCcw,
   Search,
   Shield,
+  Sparkles,
   Sun,
+  Target,
   UserCircle,
   X,
 } from 'lucide-react';
-import { AppPage, SpecialtyId } from '../types/lms.ts';
+import { AppPage, LevelId, SpecialtyId } from '../types/lms.ts';
 import { useLMS } from '../context/LMSContext.tsx';
 import { LABS_CATALOG, SPECIALTIES } from '../data/curriculum.ts';
 
+export interface NavigateOptions {
+  specialtyId?: SpecialtyId;
+  levelId?: LevelId;
+  chapterId?: string;
+  labId?: string;
+  certCode?: string;
+  redirectAfterAuth?: string;
+}
+
 interface AppShellProps {
   currentPage: AppPage;
-  onNavigate: (page: AppPage, opts?: { specialtyId?: SpecialtyId; chapterId?: string; labId?: string }) => void;
+  onNavigate: (page: AppPage, opts?: NavigateOptions) => void;
+  onOpenAI?: () => void;
+  examActive?: boolean;
   children: React.ReactNode;
 }
 
@@ -36,17 +51,24 @@ const NAV_ITEMS: { id: AppPage; label: string; icon: React.ComponentType<{ class
   { id: 'exams', label: 'Examens', icon: Award },
   { id: 'labs', label: 'Laboratoires & TP', icon: FlaskConical },
   { id: 'projects', label: 'Projets', icon: Code2 },
+  { id: 'competencies', label: 'Compétences', icon: Target },
+  { id: 'revisions', label: 'Mes révisions', icon: RotateCcw },
+  { id: 'certificates', label: 'Attestations', icon: FileBadge2 },
   { id: 'results', label: 'Résultats', icon: BarChart3 },
 ];
 
-export function AppShell({ currentPage, onNavigate, children }: AppShellProps) {
+export function AppShell({ currentPage, onNavigate, onOpenAI, examActive = false, children }: AppShellProps) {
   const { user, profile, isAdmin, syncMode, theme, toggleTheme, logout, chapters, announcements, exercises } = useLMS();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
 
-  const isPublicChrome = currentPage === 'home' || currentPage === 'login' || currentPage === 'register';
+  const isPublicChrome =
+    currentPage === 'home' ||
+    currentPage === 'login' ||
+    currentPage === 'register' ||
+    (currentPage === 'verify-certificate' && !user);
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -67,7 +89,7 @@ export function AppShell({ currentPage, onNavigate, children }: AppShellProps) {
     };
   }, [searchQuery, chapters, exercises]);
 
-  const handleNav = (page: AppPage, opts?: { specialtyId?: SpecialtyId; chapterId?: string; labId?: string }) => {
+  const handleNav = (page: AppPage, opts?: NavigateOptions) => {
     setSidebarOpen(false);
     setSearchOpen(false);
     setNotifOpen(false);
@@ -132,6 +154,7 @@ export function AppShell({ currentPage, onNavigate, children }: AppShellProps) {
               <button type="button" onClick={() => handleNav('catalog')} className="hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer">Catalogue</button>
               <button type="button" onClick={() => handleNav('ip-lab')} className="hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer">Calculateur IPv4/VLSM</button>
               <button type="button" onClick={() => handleNav('exams')} className="hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer">Examens blancs</button>
+              <button type="button" onClick={() => handleNav('verify-certificate')} className="hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer">Vérifier une attestation</button>
               <button type="button" onClick={() => handleNav('register')} className="hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer">Créer un compte</button>
             </div>
           </div>
@@ -295,11 +318,25 @@ export function AppShell({ currentPage, onNavigate, children }: AppShellProps) {
                   ? 'Profil'
                   : currentPage === 'admin'
                   ? 'Administration'
+                  : currentPage === 'verify-certificate'
+                  ? 'Vérification d’attestation'
+                  : currentPage === 'not-found'
+                  ? 'Page introuvable'
                   : 'RéseauLab')}
             </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenAI && !examActive && (
+              <button
+                type="button"
+                onClick={onOpenAI}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-500/40 bg-blue-600/10 text-xs font-semibold text-blue-700 dark:text-cyan-300 hover:bg-blue-600/15 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">RéseauLab AI</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
