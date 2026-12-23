@@ -105,30 +105,11 @@ export function ReseauLabAI({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ configured: boolean; model?: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMode(defaultMode);
   }, [defaultMode, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    fetch('/api/ai/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { configured?: boolean; model?: string } | null) => {
-        if (active && data) {
-          setStatus({ configured: Boolean(data.configured), model: data.model });
-        }
-      })
-      .catch(() => {
-        if (active) setStatus({ configured: false });
-      });
-    return () => {
-      active = false;
-    };
-  }, [open]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -268,15 +249,6 @@ export function ReseauLabAI({
             <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>RéseauLab AI est désactivé pendant un examen chronométré en cours.</span>
-            </div>
-          )}
-
-          {status && !status.configured && (
-            <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
-              <span>
-                L’assistant serveur n’est pas encore configuré (`GEMINI_API_KEY` absente dans l’environnement serveur). Aucune réponse simulée n’est générée.
-              </span>
             </div>
           )}
 

@@ -42,22 +42,31 @@ const DEFAULT_MODEL = 'gemini-helium';
 const VALID_MODES = new Set<AIMode>(['apprendre', 'erreur', 'entrainer', 'reviser', 'tp']);
 
 function createGeminiProvider(): AIProvider {
-  const apiKey = (process.env.GEMINI_API_KEY ?? '').trim();
   const model = (process.env.GEMINI_MODEL ?? DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-  const client = apiKey
-    ? new GoogleGenAI({
+  let cachedKey = '';
+  let cachedClient: GoogleGenAI | null = null;
+
+  const getClient = (): GoogleGenAI | null => {
+    const apiKey = (process.env.GEMINI_API_KEY ?? '').trim();
+    if (!apiKey) return null;
+    if (!cachedClient || cachedKey !== apiKey) {
+      cachedKey = apiKey;
+      cachedClient = new GoogleGenAI({
         apiKey,
         httpOptions: {
           headers: { 'User-Agent': 'aistudio-build' },
         },
-      })
-    : null;
+      });
+    }
+    return cachedClient;
+  };
 
   return {
     name: 'gemini',
     model,
-    isConfigured: () => Boolean(client),
+    isConfigured: () => Boolean(getClient()),
     generate: async (systemInstruction: string, input: string): Promise<AIProviderResult> => {
+      const client = getClient();
       if (!client) {
         throw new Error('AI_NOT_CONFIGURED');
       }
@@ -212,7 +221,7 @@ async function startServer() {
     if (!provider.isConfigured()) {
       res.status(503).json({
         error:
-          'Le service RéseauLab AI n’est pas encore configuré côté serveur (variable GEMINI_API_KEY absente). Aucune réponse simulée n’est affichée.',
+          'RéseauLab AI est temporairement indisponible. L’équipe pédagogique finalise sa mise en service.',
       });
       return;
     }
