@@ -10,6 +10,7 @@ import {
 } from './ipEngine.ts';
 import { checkExerciseAnswer, evaluateExam, formatExerciseAnswer } from './examEngine.ts';
 import { compressIPv6, generateIpIpv6Series } from './exerciseGenerator.ts';
+import { analyzeIPv6, expandIPv6, getIPv6Scope } from './ipv6Engine.ts';
 
 // 1. Validation IPv4
 assert.equal(isValidIPv4('192.168.1.1'), true);
@@ -162,5 +163,24 @@ assert.equal(generated[0].correctAnswer, calculateIPv4(netPromptMatch[1]).networ
 const bcastPromptMatch = generated[1].prompt.match(/(\d+\.\d+\.\d+\.\d+\/\d+)/);
 assert.ok(bcastPromptMatch, 'Adresse IP/CIDR présente dans la question broadcast');
 assert.equal(generated[1].correctAnswer, calculateIPv4(bcastPromptMatch[1]).broadcastAddress);
+
+// 12. Expansion, portée et validation IPv6 (RFC 4291 / 5952)
+assert.equal(expandIPv6('2001:db8::1'), '2001:0db8:0000:0000:0000:0000:0000:0001');
+assert.equal(expandIPv6('fe80::1'), 'fe80:0000:0000:0000:0000:0000:0000:0001');
+assert.equal(expandIPv6('::1'), '0000:0000:0000:0000:0000:0000:0000:0001');
+assert.equal(expandIPv6('::'), '0000:0000:0000:0000:0000:0000:0000:0000');
+assert.throws(() => expandIPv6('2001::db8::1'));
+assert.throws(() => expandIPv6('2001:db8:zzzz::1'));
+assert.equal(getIPv6Scope(expandIPv6('fe80::1')), 'Lien local (Link-Local fe80::/10)');
+assert.equal(getIPv6Scope(expandIPv6('fd00::1')), 'Locale unique privée (ULA fc00::/7, RFC 4193)');
+assert.equal(getIPv6Scope(expandIPv6('ff02::5')), 'Multicast (ff00::/8)');
+assert.equal(getIPv6Scope(expandIPv6('2001:db8::1')), 'Documentation (2001:db8::/32, RFC 3849)');
+assert.equal(getIPv6Scope(expandIPv6('2606:4700:4700::1111')), 'Globale unicast routable Internet (2000::/3)');
+
+const v6Info = analyzeIPv6('2001:0db8:0010:0000:0000:0000:0000:0025/64');
+assert.equal(v6Info.compressed, '2001:db8:10::25');
+assert.equal(v6Info.prefix, 64);
+assert.equal(v6Info.hextets.length, 8);
+assert.throws(() => analyzeIPv6('2001:db8::1/129'));
 
 console.log('Tous les tests IPv4, CIDR, VLSM, IPv6, matching, générateur et examEngine ont réussi (100%).');

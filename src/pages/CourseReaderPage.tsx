@@ -25,6 +25,7 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
   const chapter = chapters.find((c) => c.id === chapterId) ?? chapters[0];
   const sameSpecialty = chapters.filter((c) => c.specialtyId === chapter.specialtyId);
   const currentIndex = sameSpecialty.findIndex((c) => c.id === chapter.id);
+  const prevChapter = currentIndex > 0 ? sameSpecialty[currentIndex - 1] : undefined;
   const nextChapter = currentIndex >= 0 ? sameSpecialty[currentIndex + 1] : undefined;
   const specialty = getSpecialtyById(chapter.specialtyId);
   const progress = progressMap[chapter.id];
@@ -50,10 +51,14 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [chapter.id]);
 
-  const handleCopyCode = (code: string, idx: number) => {
-    void navigator.clipboard?.writeText(code);
-    setCopiedIdx(idx);
-    setTimeout(() => setCopiedIdx(null), 1600);
+  const handleCopyCode = async (code: string, idx: number) => {
+    try {
+      await navigator.clipboard?.writeText(code);
+      setCopiedIdx(idx);
+      window.setTimeout(() => setCopiedIdx(null), 1600);
+    } catch {
+      // Clipboard API indisponible dans certains contextes restreints
+    }
   };
 
   const handleMarkCompleted = async () => {
@@ -139,9 +144,24 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
             Prérequis
           </h2>
           <ul className="space-y-1.5 text-sm text-slate-600 dark:text-slate-300">
-            {chapter.prerequisites.map((pre) => (
-              <li key={pre}>· {pre}</li>
-            ))}
+            {chapter.prerequisites.map((pre) => {
+              const matched = chapters.find((c) => c.id === pre);
+              if (matched) {
+                return (
+                  <li key={pre}>
+                    ·{' '}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('course', { chapterId: matched.id })}
+                      className="text-blue-600 dark:text-cyan-400 hover:underline text-left cursor-pointer"
+                    >
+                      {matched.title}
+                    </button>
+                  </li>
+                );
+              }
+              return <li key={pre}>· {pre}</li>;
+            })}
           </ul>
         </div>
       </div>
@@ -334,6 +354,45 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
             )}
           </div>
 
+          {quizSubmitted && (
+            <div
+              className={`rounded-lg border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                quizCorrectCount / chapter.quiz.length >= 0.5
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                  : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+              }`}
+            >
+              <div className="space-y-0.5">
+                <div className="text-sm font-semibold tabular-nums">
+                  Résultat du quiz : {Math.round((quizCorrectCount / chapter.quiz.length) * 100)} % ({quizCorrectCount}/{chapter.quiz.length})
+                </div>
+                <div className="text-xs opacity-90">
+                  {quizCorrectCount / chapter.quiz.length >= 0.5
+                    ? 'Chapitre validé et enregistré dans votre progression.'
+                    : 'Score insuffisant pour valider automatiquement — relisez les explications ci-dessous.'}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setQuizAnswers({}); setQuizSubmitted(false); }}
+                  className="px-3.5 py-2 rounded-lg border border-current/25 text-xs font-medium cursor-pointer"
+                >
+                  Recommencer
+                </button>
+                {nextChapter && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('course', { chapterId: nextChapter.id })}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Chapitre suivant
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-6">
             {chapter.quiz.map((q, qIdx) => {
               const selected = quizAnswers[q.id];
@@ -381,45 +440,6 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
             })}
           </div>
 
-          {quizSubmitted && (
-            <div
-              className={`rounded-lg border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                quizCorrectCount / chapter.quiz.length >= 0.5
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                  : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-              }`}
-            >
-              <div className="space-y-0.5">
-                <div className="text-sm font-semibold tabular-nums">
-                  Résultat du quiz : {Math.round((quizCorrectCount / chapter.quiz.length) * 100)} % ({quizCorrectCount}/{chapter.quiz.length})
-                </div>
-                <div className="text-xs opacity-90">
-                  {quizCorrectCount / chapter.quiz.length >= 0.5
-                    ? 'Chapitre validé et enregistré dans votre progression.'
-                    : 'Score insuffisant pour valider automatiquement — relisez les explications ci-dessus.'}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => { setQuizAnswers({}); setQuizSubmitted(false); }}
-                  className="px-3.5 py-2 rounded-lg border border-current/25 text-xs font-medium cursor-pointer"
-                >
-                  Recommencer
-                </button>
-                {nextChapter && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('course', { chapterId: nextChapter.id })}
-                    className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Chapitre suivant
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           {!quizSubmitted && (
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -465,19 +485,31 @@ export function CourseReaderPage({ chapterId, onNavigate }: CourseReaderPageProp
       )}
 
       {/* Footer Navigation */}
-      <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
-        <button
-          type="button"
-          onClick={() => void handleMarkCompleted()}
-          className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-            progress?.status === 'completed'
-              ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-              : 'bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4" />
-          {progress?.status === 'completed' ? 'Chapitre terminé' : 'Marquer comme terminé'}
-        </button>
+      <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {prevChapter && (
+            <button
+              type="button"
+              onClick={() => onNavigate('course', { chapterId: prevChapter.id })}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Précédent
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleMarkCompleted()}
+            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+              progress?.status === 'completed'
+                ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                : 'bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            {progress?.status === 'completed' ? 'Chapitre terminé' : 'Marquer comme terminé'}
+          </button>
+        </div>
 
         {nextChapter ? (
           <button

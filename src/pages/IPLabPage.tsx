@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Check, Copy, Plus, Trash2 } from 'lucide-react';
 import {
   VLSMRequest,
   calculateIPv4,
   calculateVLSM,
   splitIntoSubnets,
 } from '../utils/ipEngine.ts';
+import { analyzeIPv6 } from '../utils/ipv6Engine.ts';
 
 export function IPLabPage() {
-  const [tab, setTab] = useState<'cidr' | 'subnet' | 'vlsm'>('cidr');
+  const [tab, setTab] = useState<'cidr' | 'subnet' | 'vlsm' | 'ipv6'>('cidr');
   const [ipInput, setIpInput] = useState('192.168.10.130/26');
+  const [ipv6Input, setIpv6Input] = useState('2001:0db8:0010:0000:0000:0000:0000:0025/64');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [targetCidr, setTargetCidr] = useState(26);
   const [subnetBase, setSubnetBase] = useState('192.168.1.0/24');
 
@@ -46,6 +49,24 @@ export function IPLabPage() {
     }
   }, [vlsmBase, vlsmRequests]);
 
+  const ipv6Result = useMemo(() => {
+    try {
+      return { data: analyzeIPv6(ipv6Input), error: null };
+    } catch (err) {
+      return { data: null, error: err instanceof Error ? err.message : 'Adresse IPv6 invalide' };
+    }
+  }, [ipv6Input]);
+
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // Clipboard API indisponible dans certains contextes restreints
+    }
+  };
+
   const updateVlsmRow = (idx: number, field: keyof VLSMRequest, val: string) => {
     setVlsmRequests((prev) =>
       prev.map((row, i) =>
@@ -61,23 +82,24 @@ export function IPLabPage() {
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
-            Calculateur IPv4, CIDR et VLSM
+            Calculateur IPv4, CIDR, VLSM et IPv6
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Moteur mathématique conforme RFC 1918, RFC 3021 (/31) et RFC 4632 (CIDR), validé par tests unitaires automatisés.
+            Moteur mathématique conforme RFC 1918, RFC 3021 (/31), RFC 4632 (CIDR) et RFC 5952 (IPv6), validé par tests automatisés.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
           {[
             { id: 'cidr', label: 'Analyse CIDR' },
             { id: 'subnet', label: 'Sous-réseaux' },
             { id: 'vlsm', label: 'Plan VLSM' },
+            { id: 'ipv6', label: 'IPv6 RFC 5952' },
           ].map((t) => (
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id as 'cidr' | 'subnet' | 'vlsm')}
+              onClick={() => setTab(t.id as 'cidr' | 'subnet' | 'vlsm' | 'ipv6')}
               className={`px-3.5 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
                 tab === t.id
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
@@ -323,6 +345,119 @@ export function IPLabPage() {
                 </div>
               </div>
             )
+          )}
+        </div>
+      )}
+
+      {tab === 'ipv6' && (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 space-y-4">
+            <label htmlFor="ipv6-input" className="block text-sm font-medium text-slate-900 dark:text-white">
+              Adresse IPv6 (forme complète ou compressée, préfixe optionnel)
+            </label>
+            <div className="flex flex-wrap gap-3">
+              <input
+                id="ipv6-input"
+                type="text"
+                value={ipv6Input}
+                onChange={(e) => setIpv6Input(e.target.value)}
+                placeholder="Ex. 2001:0db8:0010:0000:0000:0000:0000:0025/64"
+                className="flex-1 min-w-[260px] max-w-xl px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E1A] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              {[
+                '2001:0db8:0000:0000:0000:0000:00a0:0001/64',
+                'fe80::1/64',
+                'fd00:10:20::5/48',
+                '::1/128',
+                'ff02::5',
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setIpv6Input(preset)}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-600 dark:text-slate-300 hover:border-blue-500 cursor-pointer"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            {ipv6Result.error && (
+              <p className="text-sm text-red-600 dark:text-red-400">{ipv6Result.error}</p>
+            )}
+          </div>
+
+          {ipv6Result.data && (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Forme compressée canonique (RFC 5952)</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('compressed', ipv6Result.data!.compressed)}
+                      className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-cyan-400 hover:underline cursor-pointer"
+                    >
+                      {copiedKey === 'compressed' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'compressed' ? 'Copié' : 'Copier'}
+                    </button>
+                  </div>
+                  <div className="font-mono text-lg font-bold text-blue-600 dark:text-cyan-400 break-all">
+                    {ipv6Result.data.compressed}
+                    {ipv6Result.data.prefix !== null ? `/${ipv6Result.data.prefix}` : ''}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Forme développée complète (128 bits)</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('expanded', ipv6Result.data!.expanded)}
+                      className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-cyan-400 hover:underline cursor-pointer"
+                    >
+                      {copiedKey === 'expanded' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'expanded' ? 'Copié' : 'Copier'}
+                    </button>
+                  </div>
+                  <div className="font-mono text-sm sm:text-base font-semibold text-slate-900 dark:text-white break-all">
+                    {ipv6Result.data.expanded}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-1">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Portée / Classification RFC</div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">{ipv6Result.data.scope}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-1">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Note de préfixe</div>
+                  <div className="text-sm text-slate-700 dark:text-slate-300">{ipv6Result.data.interfaceIdNote}</div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#080E1A] p-5 space-y-3 overflow-x-auto">
+                <div className="text-xs text-slate-400">Découpage en 8 hextets (16 bits chacun)</div>
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 min-w-[420px]">
+                  {ipv6Result.data.hextets.map((hx, idx) => (
+                    <div
+                      key={`${idx}-${hx}`}
+                      className={`rounded-lg border px-2 py-2 text-center font-mono ${
+                        idx < 4
+                          ? 'border-blue-500/40 bg-blue-500/10 text-cyan-300'
+                          : 'border-slate-700 bg-slate-900 text-slate-200'
+                      }`}
+                    >
+                      <div className="text-[10px] text-slate-400">H{idx + 1}</div>
+                      <div className="text-sm font-semibold">{hx}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="text-[11px] font-mono text-slate-400">
+                  32 premiers bits : {ipv6Result.data.binaryPrefixBits}
+                </div>
+              </div>
+            </>
           )}
         </div>
       )}

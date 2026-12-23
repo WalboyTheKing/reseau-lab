@@ -1,48 +1,8 @@
 import { ExerciseItem } from '../types/lms.ts';
 import { calculateIPv4, requiredCidrForHosts } from './ipEngine.ts';
+import { compressIPv6 } from './ipv6Engine.ts';
 
-/**
- * Compresse une adresse IPv6 de 8 hextets en notation canonique RFC 5952.
- */
-export function compressIPv6(fullAddress: string): string {
-  const parts = fullAddress
-    .trim()
-    .toLowerCase()
-    .split(':')
-    .map((h) => h.replace(/^0+/, '') || '0');
-
-  if (parts.length !== 8) {
-    throw new Error(`Adresse IPv6 complète attendue (8 hextets) : "${fullAddress}"`);
-  }
-
-  let bestStart = -1;
-  let bestLen = 0;
-  let currStart = -1;
-  let currLen = 0;
-
-  for (let i = 0; i < parts.length; i++) {
-    if (parts[i] === '0') {
-      if (currStart === -1) currStart = i;
-      currLen += 1;
-      if (currLen > bestLen) {
-        bestStart = currStart;
-        bestLen = currLen;
-      }
-    } else {
-      currStart = -1;
-      currLen = 0;
-    }
-  }
-
-  // RFC 5952 : ne pas compresser un seul hextet '0' isolé
-  if (bestLen < 2) {
-    return parts.join(':');
-  }
-
-  const left = parts.slice(0, bestStart).join(':');
-  const right = parts.slice(bestStart + bestLen).join(':');
-  return `${left}::${right}`;
-}
+export { compressIPv6 };
 
 function randInt(rng: () => number, min: number, max: number): number {
   return min + Math.floor(rng() * (max - min + 1));

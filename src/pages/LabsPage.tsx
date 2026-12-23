@@ -1,23 +1,33 @@
-import { useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Download, FileCode, Upload } from 'lucide-react';
-import { LABS_CATALOG } from '../data/curriculum.ts';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Check, CheckCircle2, Copy, Download, FileCode, Upload } from 'lucide-react';
+import { LABS_CATALOG, SPECIALTIES } from '../data/curriculum.ts';
 import { useLMS } from '../context/LMSContext.tsx';
 import { NetworkDiagram } from '../components/NetworkDiagram.tsx';
-import { LabItem } from '../types/lms.ts';
+import { LabItem, SpecialtyId } from '../types/lms.ts';
 
 interface LabsPageProps {
   mode: 'labs' | 'projects';
   initialLabId?: string;
+  initialSpecialty?: SpecialtyId | 'all';
 }
 
-export function LabsPage({ mode, initialLabId }: LabsPageProps) {
+export function LabsPage({ mode, initialLabId, initialSpecialty = 'all' }: LabsPageProps) {
   const { labSubmissions, saveLabSubmission } = useLMS();
+  const [specialtyFilter, setSpecialtyFilter] = useState<SpecialtyId | 'all'>(initialSpecialty);
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSpecialtyFilter(initialSpecialty);
+  }, [initialSpecialty, mode]);
+
   const filteredLabs = useMemo(
     () =>
-      LABS_CATALOG.filter((l) =>
-        mode === 'projects' ? l.kind === 'project' : l.kind !== 'project'
-      ),
-    [mode]
+      LABS_CATALOG.filter((l) => {
+        const matchesMode = mode === 'projects' ? l.kind === 'project' : l.kind !== 'project';
+        const matchesSpec = specialtyFilter === 'all' || l.specialtyId === specialtyFilter;
+        return matchesMode && matchesSpec;
+      }),
+    [mode, specialtyFilter]
   );
 
   const [selectedId, setSelectedId] = useState<string>(
@@ -36,10 +46,38 @@ export function LabsPage({ mode, initialLabId }: LabsPageProps) {
   const [showSolution, setShowSolution] = useState<Record<string, boolean>>({});
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
 
+  const handleCopyCommand = async (label: string, command: string) => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopiedCmd(label);
+      window.setTimeout(() => setCopiedCmd(null), 1800);
+    } catch {
+      // Clipboard API indisponible dans certains navigateurs restreints
+    }
+  };
+
+  const availableSpecialties = useMemo(() => {
+    const ids = new Set(
+      LABS_CATALOG.filter((l) => (mode === 'projects' ? l.kind === 'project' : l.kind !== 'project')).map(
+        (l) => l.specialtyId
+      )
+    );
+    return SPECIALTIES.filter((s) => ids.has(s.id));
+  }, [mode]);
+
   if (!activeLab) {
     return (
-      <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] text-center text-sm text-slate-500">
-        Aucun laboratoire disponible pour cette section.
+      <div className="space-y-4">
+        <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] text-center space-y-3 text-sm text-slate-500">
+          <p>Aucun laboratoire ne correspond au filtre sélectionné.</p>
+          <button
+            type="button"
+            onClick={() => setSpecialtyFilter('all')}
+            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer"
+          >
+            Afficher tous les laboratoires
+          </button>
+        </div>
       </div>
     );
   }
@@ -95,15 +133,45 @@ export function LabsPage({ mode, initialLabId }: LabsPageProps) {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
-          {mode === 'projects' ? 'Mini-projets pratiques' : 'Laboratoires et TP Cisco Packet Tracer'}
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-          {mode === 'projects'
-            ? 'Projets concrets Web et Mobile avec critères de réussite et livrables.'
-            : 'Travaux pratiques guidés, plans d’adressage, scripts IOS et soumission de vérifications.'}
-        </p>
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
+            {mode === 'projects' ? 'Mini-projets pratiques' : 'Laboratoires et TP Cisco Packet Tracer'}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            {mode === 'projects'
+              ? 'Projets concrets Web et Mobile avec critères de réussite et livrables.'
+              : 'Travaux pratiques guidés, plans d’adressage, scripts IOS et soumission de vérifications.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
+          <button
+            type="button"
+            onClick={() => setSpecialtyFilter('all')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap ${
+              specialtyFilter === 'all'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Toutes
+          </button>
+          {availableSpecialties.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setSpecialtyFilter(s.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap ${
+                specialtyFilter === s.id
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {s.shortTitle}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
@@ -238,7 +306,17 @@ export function LabsPage({ mode, initialLabId }: LabsPageProps) {
               <h4 className="text-sm font-semibold text-slate-900 dark:text-white">Commandes utiles</h4>
               {activeLab.usefulCommands.map((cmd) => (
                 <div key={cmd.label} className="space-y-1">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">{cmd.label}</div>
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span>{cmd.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCommand(cmd.label, cmd.command)}
+                      className="inline-flex items-center gap-1 text-blue-600 dark:text-cyan-400 hover:underline cursor-pointer"
+                    >
+                      {copiedCmd === cmd.label ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedCmd === cmd.label ? 'Copié' : 'Copier'}
+                    </button>
+                  </div>
                   <pre className="p-3.5 rounded-lg bg-[#080E1A] text-cyan-100 font-mono text-xs overflow-x-auto">
                     <code>{cmd.command}</code>
                   </pre>

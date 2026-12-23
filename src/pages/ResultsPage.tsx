@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Award, RotateCcw } from 'lucide-react';
+import { Award, Download, RotateCcw } from 'lucide-react';
 import { useLMS } from '../context/LMSContext.tsx';
-import { formatSecondsMMSS } from '../utils/examEngine.ts';
-import { AppPage } from '../types/lms.ts';
+import { SPECIALTIES } from '../data/curriculum.ts';
+import { formatExerciseAnswer, formatSecondsMMSS } from '../utils/examEngine.ts';
+import { AppPage, SpecialtyId } from '../types/lms.ts';
 
 interface ResultsPageProps {
   onNavigate?: (page: AppPage) => void;
@@ -11,18 +12,57 @@ interface ResultsPageProps {
 export function ResultsPage({ onNavigate }: ResultsPageProps) {
   const { examResults, attempts, exercises } = useLMS();
   const [filter, setFilter] = useState<'all' | 'exams' | 'exercises'>('all');
+  const [specialtyFilter, setSpecialtyFilter] = useState<SpecialtyId | 'all'>('all');
+
+  const filteredExams = useMemo(
+    () =>
+      examResults.filter((r) => specialtyFilter === 'all' || r.specialtyId === specialtyFilter),
+    [examResults, specialtyFilter]
+  );
+
+  const filteredAttempts = useMemo(
+    () =>
+      attempts.filter((a) => specialtyFilter === 'all' || a.specialtyId === specialtyFilter),
+    [attempts, specialtyFilter]
+  );
 
   const stats = useMemo(() => {
     const avgExam =
-      examResults.length > 0
-        ? Math.round(examResults.reduce((s, r) => s + r.percentage, 0) / examResults.length)
+      filteredExams.length > 0
+        ? Math.round(filteredExams.reduce((s, r) => s + r.percentage, 0) / filteredExams.length)
         : null;
     const bestExam =
-      examResults.length > 0 ? Math.max(...examResults.map((r) => r.percentage)) : null;
-    const correctEx = attempts.filter((a) => a.isCorrect).length;
-    const exRate = attempts.length > 0 ? Math.round((correctEx / attempts.length) * 100) : null;
+      filteredExams.length > 0 ? Math.max(...filteredExams.map((r) => r.percentage)) : null;
+    const correctEx = filteredAttempts.filter((a) => a.isCorrect).length;
+    const exRate =
+      filteredAttempts.length > 0 ? Math.round((correctEx / filteredAttempts.length) * 100) : null;
     return { avgExam, bestExam, correctEx, exRate };
-  }, [examResults, attempts]);
+  }, [filteredExams, filteredAttempts]);
+
+  const handleExportCsv = () => {
+    const header = ['Examen', 'Spécialité', 'Date', 'Durée (s)', 'Score', 'Max', 'Pourcentage', 'Statut'];
+    const escape = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const rows = filteredExams.map((r) => [
+      r.title,
+      r.specialtyId,
+      new Date(r.createdAtIso).toLocaleDateString('fr-FR'),
+      r.durationSeconds,
+      r.score,
+      r.maxScore,
+      `${r.percentage}%`,
+      r.passed ? 'Réussi' : 'À reprendre',
+    ]);
+    const csv = [header, ...rows].map((row) => row.map(escape).join(';')).join('\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'reseaulab_resultats_examens.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-8">
@@ -36,23 +76,48 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
-          {[
-            { id: 'all', label: 'Tout' },
-            { id: 'exams', label: `Examens (${examResults.length})` },
-            { id: 'exercises', label: `Exercices (${attempts.length})` },
-          ].map((t) => (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={specialtyFilter}
+            onChange={(e) => setSpecialtyFilter(e.target.value as SpecialtyId | 'all')}
+            aria-label="Filtrer par spécialité"
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs font-medium"
+          >
+            <option value="all">Toutes spécialités</option>
+            {SPECIALTIES.map((s) => (
+              <option key={s.id} value={s.id}>{s.shortTitle}</option>
+            ))}
+          </select>
+
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
+            {[
+              { id: 'all', label: 'Tout' },
+              { id: 'exams', label: `Examens (${filteredExams.length})` },
+              { id: 'exercises', label: `Exercices (${filteredAttempts.length})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setFilter(t.id as 'all' | 'exams' | 'exercises')}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap ${
+                  filter === t.id ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredExams.length > 0 && (
             <button
-              key={t.id}
               type="button"
-              onClick={() => setFilter(t.id as 'all' | 'exams' | 'exercises')}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap ${
-                filter === t.id ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
-              }`}
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
             >
-              {t.label}
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
             </button>
-          ))}
+          )}
         </div>
       </div>
 
@@ -79,7 +144,7 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Tentatives totales</div>
           <div className="font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
-            {attempts.length + examResults.length}
+            {filteredAttempts.length + filteredExams.length}
           </div>
         </div>
       </div>
@@ -88,7 +153,7 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-              Examens chronométrés ({examResults.length})
+              Examens chronométrés ({filteredExams.length})
             </h2>
             {onNavigate && (
               <button
@@ -101,9 +166,9 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
               </button>
             )}
           </div>
-          {examResults.length === 0 ? (
+          {filteredExams.length === 0 ? (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-8 text-sm text-slate-500 dark:text-slate-400">
-              Aucun examen enregistré pour le moment. Les résultats apparaîtront ici automatiquement après chaque épreuve.
+              Aucun examen enregistré pour ce filtre. Les résultats apparaîtront ici automatiquement après chaque épreuve.
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] overflow-x-auto">
@@ -118,7 +183,7 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {examResults.map((r) => (
+                  {filteredExams.map((r) => (
                     <tr key={r.id}>
                       <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{r.title}</td>
                       <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
@@ -146,7 +211,7 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-              Tentatives d’exercices ({attempts.length})
+              Tentatives d’exercices ({filteredAttempts.length})
             </h2>
             {onNavigate && (
               <button
@@ -159,9 +224,9 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
               </button>
             )}
           </div>
-          {attempts.length === 0 ? (
+          {filteredAttempts.length === 0 ? (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-8 text-sm text-slate-500 dark:text-slate-400">
-              Aucune tentative d’exercice enregistrée pour le moment.
+              Aucune tentative d’exercice enregistrée pour ce filtre.
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] overflow-x-auto">
@@ -175,15 +240,19 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {attempts.slice(0, 40).map((a) => {
+                  {filteredAttempts.slice(0, 40).map((a) => {
                     const ex = exercises.find((e) => e.id === a.exerciseId);
+                    const formattedAnswer = ex ? formatExerciseAnswer(ex, a.userAnswer) : a.userAnswer || '—';
                     return (
                       <tr key={a.id}>
                         <td className="px-4 py-3 text-slate-900 dark:text-white font-medium">
                           {ex?.title ?? a.exerciseId}
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300 max-w-[240px] truncate">
-                          {a.userAnswer || '—'}
+                        <td
+                          title={formattedAnswer}
+                          className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300 max-w-[280px] truncate"
+                        >
+                          {formattedAnswer}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
                           {a.score}/{a.maxScore}

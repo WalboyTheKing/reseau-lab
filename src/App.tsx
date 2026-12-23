@@ -20,6 +20,7 @@ function ReseauLabRouter() {
   const [currentPage, setCurrentPage] = useState<AppPage>('home');
   const [selectedSpecialty, setSelectedSpecialty] = useState<SpecialtyId>('reseaux');
   const [exerciseSpecialty, setExerciseSpecialty] = useState<SpecialtyId | 'all'>('all');
+  const [labSpecialty, setLabSpecialty] = useState<SpecialtyId | 'all'>('all');
   const [selectedChapterId, setSelectedChapterId] = useState<string>('net-f-01');
   const [selectedLabId, setSelectedLabId] = useState<string | undefined>(undefined);
 
@@ -30,8 +31,13 @@ function ReseauLabRouter() {
         if (page === 'exercises') {
           setExerciseSpecialty(opts.specialtyId);
         }
+        if (page === 'labs' || page === 'projects') {
+          setLabSpecialty(opts.specialtyId);
+        }
       } else if (page === 'exercises') {
         setExerciseSpecialty('all');
+      } else if (page === 'labs' || page === 'projects') {
+        setLabSpecialty('all');
       }
       if (opts?.chapterId) {
         setSelectedChapterId(opts.chapterId);
@@ -88,10 +94,10 @@ function ReseauLabRouter() {
       content = <ExamsPage onNavigate={handleNavigate} />;
       break;
     case 'labs':
-      content = <LabsPage mode="labs" initialLabId={selectedLabId} />;
+      content = <LabsPage mode="labs" initialLabId={selectedLabId} initialSpecialty={labSpecialty} />;
       break;
     case 'projects':
-      content = <LabsPage mode="projects" initialLabId={selectedLabId} />;
+      content = <LabsPage mode="projects" initialLabId={selectedLabId} initialSpecialty={labSpecialty} />;
       break;
     case 'results':
       content = <ResultsPage onNavigate={handleNavigate} />;

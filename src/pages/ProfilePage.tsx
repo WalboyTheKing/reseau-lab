@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext.tsx';
 import { SPECIALTIES } from '../data/curriculum.ts';
@@ -15,6 +15,14 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   const [weeklyGoalHours, setWeeklyGoalHours] = useState(profile?.weeklyGoalHours ?? 6);
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!profile) return;
+    setDisplayName(profile.displayName);
+    setTargetSpecialty(profile.targetSpecialty);
+    setWeeklyGoalHours(profile.weeklyGoalHours);
+    setBio(profile.bio ?? '');
+  }, [profile]);
 
   if (!user || !profile) {
     return (

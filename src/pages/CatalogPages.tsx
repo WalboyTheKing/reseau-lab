@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Clock } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock, Search, X } from 'lucide-react';
 import { LEVELS, SPECIALTIES, getSpecialtyById } from '../data/curriculum.ts';
 import { useLMS } from '../context/LMSContext.tsx';
 import { AppPage, LevelId, SpecialtyId } from '../types/lms.ts';
@@ -11,6 +11,20 @@ interface CatalogPageProps {
 export function CatalogPage({ onNavigate }: CatalogPageProps) {
   const { chapters, progressMap } = useLMS();
   const [selectedLevel, setSelectedLevel] = useState<LevelId | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return chapters.filter((c) => {
+      if (selectedLevel !== 'all' && c.levelId !== selectedLevel) return false;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        c.moduleTitle.toLowerCase().includes(q) ||
+        c.introduction.toLowerCase().includes(q)
+      );
+    });
+  }, [chapters, searchQuery, selectedLevel]);
 
   return (
     <div className="space-y-8">
@@ -52,6 +66,70 @@ export function CatalogPage({ onNavigate }: CatalogPageProps) {
           ))}
         </div>
       </div>
+
+      {/* Instant Course Search */}
+      <div className="relative max-w-xl">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Rechercher un chapitre, protocole ou technologie (ex. VLSM, OSPF, React, Expo…)"
+          aria-label="Rechercher dans le catalogue"
+          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            aria-label="Effacer la recherche"
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {searchQuery.trim().length > 0 && (
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+            {searchMatches.length} chapitre(s) trouvé(s) pour « {searchQuery.trim()} »
+          </div>
+          {searchMatches.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
+              Aucun chapitre ne correspond à cette recherche. Essayez un mot-clé plus large (ex. VLAN, IPv6, REST, Git).
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {searchMatches.map((ch) => {
+                const sp = getSpecialtyById(ch.specialtyId);
+                const done = progressMap[ch.id]?.status === 'completed';
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => onNavigate('course', { chapterId: ch.id })}
+                    className="w-full px-5 py-3.5 text-left flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {ch.title}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        {sp.shortTitle} · {ch.difficulty} · {ch.moduleTitle}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {done && <CheckCircle2 className="w-4 h-4 text-emerald-500" />}
+                      <span>{ch.durationMinutes} min</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {SPECIALTIES.map((sp) => {
@@ -196,7 +274,7 @@ export function SpecialtyPage({ specialtyId, onNavigate }: SpecialtyPageProps) {
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('labs')}
+              onClick={() => onNavigate('labs', { specialtyId })}
               className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium transition-colors cursor-pointer"
             >
               Voir les TP associés
