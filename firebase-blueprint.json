@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil privé de l'utilisateur RéseauLab avec préférences pédagogiques et rôle.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "targetSpecialty": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer"] },
+        "weeklyGoalHours": { "type": "number" },
+        "bio": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "targetSpecialty", "weeklyGoalHours", "createdAt", "updatedAt"]
+    },
+    "ChapterProgress": {
+      "title": "ChapterProgress",
+      "description": "Suivi de progression d'un étudiant sur un chapitre donné.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer"] },
+        "levelId": { "type": "string", "enum": ["fondamentaux", "intermediaire", "avance", "expert"] },
+        "status": { "type": "string", "enum": ["started", "completed"] },
+        "timeSpentMinutes": { "type": "number" },
+        "bestQuizScore": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "chapterId", "specialtyId", "levelId", "status", "timeSpentMinutes", "bestQuizScore", "updatedAt"]
+    },
+    "ExerciseAttempt": {
+      "title": "ExerciseAttempt",
+      "description": "Tentative enregistrée pour un exercice technique ou calcul IP.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "exerciseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer"] },
+        "levelId": { "type": "string", "enum": ["fondamentaux", "intermediaire", "avance", "expert"] },
+        "chapterId": { "type": "string", "maxLength": 128 },
+        "isCorrect": { "type": "boolean" },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "userAnswer": { "type": "string", "maxLength": 500 },
+        "durationSeconds": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "exerciseId", "specialtyId", "levelId", "isCorrect", "score", "maxScore", "durationSeconds", "createdAt"]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "Résultat d'un examen chronométré complété par un étudiant.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer", "all"] },
+        "levelId": { "type": "string", "enum": ["fondamentaux", "intermediaire", "avance", "expert", "all"] },
+        "format": { "type": "string", "enum": ["examen-blanc", "chapitre", "niveau", "final", "pratique"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "percentage": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "passThreshold": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "timeLimitSeconds": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "flaggedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "specialtyId", "levelId", "format", "title", "score", "maxScore", "percentage", "passed", "passThreshold", "durationSeconds", "timeLimitSeconds", "totalQuestions", "correctCount", "flaggedCount", "createdAt"]
+    },
+    "LabSubmission": {
+      "title": "LabSubmission",
+      "description": "Suivi et preuves d'exécution d'un travail pratique ou laboratoire Packet Tracer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "labId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer"] },
+        "levelId": { "type": "string", "enum": ["fondamentaux", "intermediaire", "avance", "expert"] },
+        "status": { "type": "string", "enum": ["in_progress", "submitted_for_review", "verified"] },
+        "completedStepsCount": { "type": "number" },
+        "totalStepsCount": { "type": "number" },
+        "evidenceNotes": { "type": "string", "maxLength": 2000 },
+        "pktFileName": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "labId", "specialtyId", "levelId", "status", "completedStepsCount", "totalStepsCount", "evidenceNotes", "updatedAt"]
+    },
+    "CustomChapter": {
+      "title": "CustomChapter",
+      "description": "Chapitre de cours géré dynamiquement depuis l'espace administrateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer"] },
+        "levelId": { "type": "string", "enum": ["fondamentaux", "intermediaire", "avance", "expert"] },
+        "moduleTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "difficulty": { "type": "string", "enum": ["Débutant", "Intermédiaire", "Avancé", "Expert"] },
+        "durationMinutes": { "type": "number" },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "detailedContent": { "type": "string", "minLength": 20, "maxLength": 12000 },
+        "objectives": { "type": "array" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "specialtyId", "levelId", "moduleTitle", "title", "difficulty", "durationMinutes", "summary", "detailedContent", "authorId", "updatedAt"]
+    },
+    "CustomExercise": {
+      "title": "CustomExercise",
+      "description": "Exercice ou question d'examen créé par un administrateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer"] },
+        "levelId": { "type": "string", "enum": ["fondamentaux", "intermediaire", "avance", "expert"] },
+        "type": { "type": "string", "enum": ["qcm", "vrai-faux", "texte"] },
+        "prompt": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "options": { "type": "array" },
+        "correctAnswer": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "explanation": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "points": { "type": "number" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "specialtyId", "levelId", "type", "prompt", "correctAnswer", "explanation", "points", "authorId", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Notification pédagogique publiée par l'équipe administratrice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["Nouveau cours", "Mise à jour TP", "Examen", "Information"] },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "category", "authorId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Profils utilisateurs privés (PII isolée)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Registre des identifiants administrateurs vérifiés."
+    },
+    "/progress/{progressId}": {
+      "schema": { "$ref": "ChapterProgress" },
+      "description": "Progression par chapitre liée à un utilisateur."
+    },
+    "/exerciseAttempts/{attemptId}": {
+      "schema": { "$ref": "ExerciseAttempt" },
+      "description": "Historique des tentatives d'exercices."
+    },
+    "/examResults/{resultId}": {
+      "schema": { "$ref": "ExamResult" },
+      "description": "Résultats officiels des examens chronométrés."
+    },
+    "/labSubmissions/{submissionId}": {
+      "schema": { "$ref": "LabSubmission" },
+      "description": "Suivi des travaux pratiques et vérifications Packet Tracer."
+    },
+    "/customChapters/{chapterId}": {
+      "schema": { "$ref": "CustomChapter" },
+      "description": "Chapitres ajoutés ou édités depuis l'administration."
+    },
+    "/customExercises/{exerciseId}": {
+      "schema": { "$ref": "CustomExercise" },
+      "description": "Exercices ajoutés ou édités depuis l'administration."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "Announcement" },
+      "description": "Annonces pédagogiques diffusées dans la plateforme."
+    }
+  }
+}

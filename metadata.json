@@ -1,0 +1,6 @@
+{
+  "name": "RéseauLab",
+  "description": "Plateforme LMS professionnelle d'apprentissage, de travaux pratiques, d'exercices et d'examens en réseaux, télécommunications, développement web, mobile et Cisco Packet Tracer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
