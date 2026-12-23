@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { buildPath, parseRoute, PROTECTED_PAGES } from './router.ts';
 import { evaluateCompetency } from './competencyEngine.ts';
+import { evaluateTrackReadiness } from './schoolEngine.ts';
 import { generateCertificateCode } from './certificatePdf.ts';
 import { COMPETENCIES_CATALOG } from '../data/competencies.ts';
-import { ChapterProgress, ExamResult, ExerciseAttempt, LabSubmission } from '../types/lms.ts';
+import { EXERCISES_BANK, LABS_CATALOG, STATIC_CHAPTERS } from '../data/curriculum.ts';
+import { ChapterProgress, ExamResult, ExerciseAttempt, LabSubmission, TrackEnrollment } from '../types/lms.ts';
 import { formatFileSize, getFileExtension, sanitizeStorageFileName } from '../lib/storage.ts';
 
 // 1. Router tests (clean URLs, direct links, 404, open-redirect sanitization)
@@ -138,4 +140,121 @@ assert.equal(getFileExtension('Mon_TP.PKT'), '.pkt');
 assert.equal(getFileExtension('sans-extension'), '');
 assert.equal(sanitizeStorageFileName('TP été #1 (v2).pkt'), 'TP_ete__1__v2_.pkt');
 
-console.log('Tous les tests router, competencies, certificates et storage helpers ont réussi (100%).');
+// 5. School track readiness & graduation tests
+const ptUnenrolled = evaluateTrackReadiness({
+  specialtyId: 'packet-tracer',
+  enrollments: [],
+  chapters: STATIC_CHAPTERS,
+  exercises: EXERCISES_BANK,
+  labs: LABS_CATALOG,
+  progressMap: {},
+  attempts: [],
+  labSubmissions: {},
+  examResults: [],
+  certificates: [],
+});
+assert.equal(ptUnenrolled.isEnrolled, false);
+assert.equal(ptUnenrolled.finalExamUnlocked, false);
+assert.equal(ptUnenrolled.isGraduated, false);
+
+const ptEnrollment: TrackEnrollment[] = [
+  {
+    id: 'u1_packet-tracer',
+    userId: 'u1',
+    specialtyId: 'packet-tracer',
+    status: 'active',
+    enrolledAtIso: new Date().toISOString(),
+    updatedAtIso: new Date().toISOString(),
+  },
+];
+const ptChapters = STATIC_CHAPTERS.filter((c) => c.specialtyId === 'packet-tracer');
+const ptProgress: Record<string, ChapterProgress> = {};
+ptChapters.forEach((c) => {
+  ptProgress[c.id] = {
+    chapterId: c.id,
+    specialtyId: 'packet-tracer',
+    levelId: c.levelId,
+    status: 'completed',
+    timeSpentMinutes: 20,
+    bestQuizScore: 90,
+    updatedAtIso: new Date().toISOString(),
+  };
+});
+const ptExercises = EXERCISES_BANK.filter((e) => e.specialtyId === 'packet-tracer').slice(0, 2);
+const ptAttempts: ExerciseAttempt[] = ptExercises.map((e, idx) => ({
+  id: `pt-att-${idx}`,
+  exerciseId: e.id,
+  specialtyId: 'packet-tracer',
+  levelId: e.levelId,
+  isCorrect: true,
+  score: 4,
+  maxScore: 4,
+  userAnswer: 'ok',
+  durationSeconds: 15,
+  createdAtIso: new Date().toISOString(),
+}));
+const ptLab = LABS_CATALOG.find((l) => l.specialtyId === 'packet-tracer')!;
+const ptLabSubs: Record<string, LabSubmission> = {
+  [ptLab.id]: {
+    labId: ptLab.id,
+    specialtyId: 'packet-tracer',
+    levelId: ptLab.levelId,
+    status: 'submitted_for_review',
+    completedStepsCount: 3,
+    totalStepsCount: 3,
+    evidenceNotes: 'TP soumis',
+    updatedAtIso: new Date().toISOString(),
+  },
+};
+const ptUnlocked = evaluateTrackReadiness({
+  specialtyId: 'packet-tracer',
+  enrollments: ptEnrollment,
+  chapters: STATIC_CHAPTERS,
+  exercises: EXERCISES_BANK,
+  labs: LABS_CATALOG,
+  progressMap: ptProgress,
+  attempts: ptAttempts,
+  labSubmissions: ptLabSubs,
+  examResults: [],
+  certificates: [],
+});
+assert.equal(ptUnlocked.isEnrolled, true);
+assert.equal(ptUnlocked.finalExamUnlocked, true);
+assert.equal(ptUnlocked.missingRequirements.length, 0);
+assert.equal(ptUnlocked.isGraduated, false);
+
+const ptFinalPass: ExamResult[] = [
+  {
+    id: 'exam-pt-final',
+    specialtyId: 'packet-tracer',
+    levelId: 'all',
+    format: 'final',
+    title: 'Examen final · Packet Tracer',
+    score: 85,
+    maxScore: 100,
+    percentage: 85,
+    passed: true,
+    passThreshold: 70,
+    durationSeconds: 400,
+    timeLimitSeconds: 900,
+    totalQuestions: 10,
+    correctCount: 8,
+    flaggedCount: 0,
+    createdAtIso: new Date().toISOString(),
+  },
+];
+const ptGraduated = evaluateTrackReadiness({
+  specialtyId: 'packet-tracer',
+  enrollments: ptEnrollment,
+  chapters: STATIC_CHAPTERS,
+  exercises: EXERCISES_BANK,
+  labs: LABS_CATALOG,
+  progressMap: ptProgress,
+  attempts: ptAttempts,
+  labSubmissions: ptLabSubs,
+  examResults: ptFinalPass,
+  certificates: [],
+});
+assert.equal(ptGraduated.isGraduated, true);
+
+console.log('Tous les tests router, competencies, certificates, storage helpers et schoolEngine ont réussi (100%).');

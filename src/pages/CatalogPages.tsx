@@ -1,17 +1,29 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Clock, Search, X } from 'lucide-react';
-import { LEVELS, SPECIALTIES, getSpecialtyById } from '../data/curriculum.ts';
+import { ArrowRight, Award, CheckCircle2, Clock, GraduationCap, Lock, Search, X } from 'lucide-react';
+import { LABS_CATALOG, LEVELS, SPECIALTIES, getSpecialtyById } from '../data/curriculum.ts';
 import { useLMS } from '../context/LMSContext.tsx';
 import { AppPage, LevelId, SpecialtyId } from '../types/lms.ts';
+import { evaluateTrackReadiness } from '../utils/schoolEngine.ts';
 
 interface CatalogPageProps {
   onNavigate: (page: AppPage, opts?: { specialtyId?: SpecialtyId; chapterId?: string }) => void;
 }
 
 export function CatalogPage({ onNavigate }: CatalogPageProps) {
-  const { chapters, progressMap } = useLMS();
+  const {
+    chapters,
+    exercises,
+    progressMap,
+    attempts,
+    labSubmissions,
+    examResults,
+    certificates,
+    enrollments,
+    enrollInSpecialty,
+  } = useLMS();
   const [selectedLevel, setSelectedLevel] = useState<LevelId | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [busySpecialty, setBusySpecialty] = useState<SpecialtyId | null>(null);
 
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -138,6 +150,18 @@ export function CatalogPage({ onNavigate }: CatalogPageProps) {
           );
           const completed = spChapters.filter((c) => progressMap[c.id]?.status === 'completed').length;
           const pct = spChapters.length > 0 ? Math.round((completed / spChapters.length) * 100) : 0;
+          const readiness = evaluateTrackReadiness({
+            specialtyId: sp.id,
+            enrollments,
+            chapters,
+            exercises,
+            labs: LABS_CATALOG,
+            progressMap,
+            attempts,
+            labSubmissions,
+            examResults,
+            certificates,
+          });
 
           return (
             <div
@@ -196,18 +220,47 @@ export function CatalogPage({ onNavigate }: CatalogPageProps) {
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
                   <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {sp.standards.join(' · ')}
+                    {readiness.isGraduated ? (
+                      <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+                        <Award className="w-3.5 h-3.5" /> Filière certifiée
+                      </span>
+                    ) : readiness.isEnrolled ? (
+                      <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-cyan-400 font-semibold">
+                        <GraduationCap className="w-3.5 h-3.5" /> Inscrit · {readiness.overallProgressPct} %
+                      </span>
+                    ) : (
+                      sp.standards.join(' · ')
+                    )}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('specialty', { specialtyId: sp.id })}
-                    className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-cyan-400 hover:underline shrink-0 cursor-pointer"
-                  >
-                    Parcourir
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {!readiness.isEnrolled && (
+                      <button
+                        type="button"
+                        disabled={busySpecialty === sp.id}
+                        onClick={async () => {
+                          setBusySpecialty(sp.id);
+                          try {
+                            await enrollInSpecialty(sp.id);
+                          } finally {
+                            setBusySpecialty(null);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {busySpecialty === sp.id ? 'Inscription…' : 'S’inscrire'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('specialty', { specialtyId: sp.id })}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-cyan-400 hover:underline shrink-0 cursor-pointer"
+                    >
+                      {readiness.isEnrolled ? 'Continuer' : 'Parcourir'}
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -224,9 +277,38 @@ interface SpecialtyPageProps {
 }
 
 export function SpecialtyPage({ specialtyId, onNavigate }: SpecialtyPageProps) {
-  const { chapters, progressMap } = useLMS();
+  const {
+    chapters,
+    exercises,
+    progressMap,
+    attempts,
+    labSubmissions,
+    examResults,
+    certificates,
+    enrollments,
+    enrollInSpecialty,
+    unenrollFromSpecialty,
+  } = useLMS();
   const specialty = getSpecialtyById(specialtyId);
   const [activeLevel, setActiveLevel] = useState<LevelId | 'all'>('all');
+  const [enrollBusy, setEnrollBusy] = useState(false);
+
+  const readiness = useMemo(
+    () =>
+      evaluateTrackReadiness({
+        specialtyId,
+        enrollments,
+        chapters,
+        exercises,
+        labs: LABS_CATALOG,
+        progressMap,
+        attempts,
+        labSubmissions,
+        examResults,
+        certificates,
+      }),
+    [specialtyId, enrollments, chapters, exercises, progressMap, attempts, labSubmissions, examResults, certificates]
+  );
 
   const spChapters = useMemo(
     () =>
@@ -265,10 +347,44 @@ export function SpecialtyPage({ specialtyId, onNavigate }: SpecialtyPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
+            {readiness.isEnrolled ? (
+              <button
+                type="button"
+                disabled={enrollBusy}
+                onClick={async () => {
+                  setEnrollBusy(true);
+                  try {
+                    await unenrollFromSpecialty(specialtyId);
+                  } finally {
+                    setEnrollBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
+              >
+                Inscrit · Se désinscrire
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={enrollBusy}
+                onClick={async () => {
+                  setEnrollBusy(true);
+                  try {
+                    await enrollInSpecialty(specialtyId);
+                  } finally {
+                    setEnrollBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <GraduationCap className="w-4 h-4" />
+                S’inscrire à cette filière
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigate('exercises', { specialtyId })}
-              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium transition-colors cursor-pointer"
             >
               S’entraîner sur cette matière
             </button>
@@ -290,6 +406,94 @@ export function SpecialtyPage({ specialtyId, onNavigate }: SpecialtyPageProps) {
           />
         </div>
       </div>
+
+      {/* School Track Certification Progress Card */}
+      <section className="rounded-xl border border-blue-500/25 bg-blue-600/5 dark:bg-[#0D1A33] p-6 space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-blue-600 dark:text-cyan-400 inline-flex items-center gap-1.5">
+              <Award className="w-4 h-4" />
+              Parcours certifiant · {specialty.shortTitle}
+            </div>
+            <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+              {readiness.isGraduated
+                ? 'Félicitations ! Vous avez validé cette filière'
+                : readiness.finalExamUnlocked
+                ? 'Examen final débloqué — prêt pour la certification'
+                : `Progression vers l’examen final : ${readiness.overallProgressPct} %`}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {readiness.isGraduated ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('certificates')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Award className="w-4 h-4" />
+                Voir mon certificat PDF
+              </button>
+            ) : readiness.finalExamUnlocked ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('exams', { specialtyId })}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Award className="w-4 h-4" />
+                Passer l’examen final
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-slate-900/70 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <Lock className="w-3.5 h-3.5" />
+                Examen final verrouillé
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className={`rounded-lg border p-3 ${readiness.isEnrolled ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/50'}`}>
+            <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              {readiness.isEnrolled ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <Lock className="w-3.5 h-3.5 text-slate-400" />}
+              1. Inscription
+            </div>
+            <div className="text-slate-600 dark:text-slate-300 mt-1">
+              {readiness.isEnrolled ? 'Inscrit à la filière' : 'Non inscrit'}
+            </div>
+          </div>
+
+          <div className={`rounded-lg border p-3 ${readiness.chaptersOk ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/50'}`}>
+            <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              {readiness.chaptersOk ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <Lock className="w-3.5 h-3.5 text-slate-400" />}
+              2. Cours validés
+            </div>
+            <div className="font-mono text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
+              {readiness.chaptersDone}/{readiness.chaptersRequired} requis ({readiness.chaptersTotal} total)
+            </div>
+          </div>
+
+          <div className={`rounded-lg border p-3 ${readiness.exercisesOk ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/50'}`}>
+            <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              {readiness.exercisesOk ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <Lock className="w-3.5 h-3.5 text-slate-400" />}
+              3. Exercices réussis
+            </div>
+            <div className="font-mono text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
+              {readiness.exercisesCorrect}/{readiness.exercisesRequired} distinct(s)
+            </div>
+          </div>
+
+          <div className={`rounded-lg border p-3 ${readiness.labsOk ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/50'}`}>
+            <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              {readiness.labsOk ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <Lock className="w-3.5 h-3.5 text-slate-400" />}
+              4. TP / Projet pratique
+            </div>
+            <div className="font-mono text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
+              {readiness.labsDone}/{readiness.labsRequired} soumis
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Level filter tabs */}
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">

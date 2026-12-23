@@ -30,6 +30,7 @@ import {
 type AdminTab =
   | 'overview'
   | 'users'
+  | 'enrollments'
   | 'chapters'
   | 'exercises'
   | 'labs'
@@ -72,6 +73,7 @@ export function AdminPage() {
     adminLabs,
     adminCertificates,
     adminExamResults,
+    adminEnrollments,
     adminStats,
     loadAdminOverview,
     saveCustomChapter,
@@ -284,6 +286,7 @@ export function AdminPage() {
           {[
             { id: 'overview', label: 'Vue & stats' },
             { id: 'users', label: `Utilisateurs (${adminUsers.length})` },
+            { id: 'enrollments', label: `Inscriptions (${adminEnrollments.length})` },
             { id: 'chapters', label: 'Chapitres' },
             { id: 'exercises', label: 'Exercices' },
             { id: 'labs', label: `Revue TP (${adminLabs.length})` },
@@ -515,6 +518,103 @@ export function AdminPage() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {tab === 'enrollments' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {SPECIALTIES.map((sp) => {
+              const list = adminEnrollments.filter((e) => e.specialtyId === sp.id);
+              const graduated = list.filter((e) => e.status === 'completed').length;
+              return (
+                <div key={sp.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 space-y-1">
+                  <div className="text-xs text-slate-500 truncate">{sp.title}</div>
+                  <div className="font-mono text-2xl font-bold tabular-nums">{list.length}</div>
+                  <div className="text-[11px] text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    {graduated} diplômé(s)
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] overflow-x-auto">
+            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm font-semibold">Suivi des élèves inscrits par filière</span>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(
+                    'reseaulab_inscriptions.csv',
+                    ['UID', 'Nom', 'Email', 'Filière', 'Statut', 'Date inscription', 'Date réussite'],
+                    adminEnrollments.map((enr) => {
+                      const u = adminUsers.find((usr) => usr.uid === enr.userId);
+                      return [
+                        enr.userId,
+                        u?.displayName ?? '—',
+                        u?.email ?? '—',
+                        SPECIALTIES.find((s) => s.id === enr.specialtyId)?.title ?? enr.specialtyId,
+                        enr.status === 'completed' ? 'Diplômé' : 'En cours',
+                        enr.enrolledAtIso,
+                        enr.completedAtIso ?? '',
+                      ];
+                    })
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Exporter CSV
+              </button>
+            </div>
+            {adminEnrollments.length === 0 ? (
+              <p className="p-6 text-sm text-slate-500">
+                Aucune inscription de filière enregistrée pour le moment.
+              </p>
+            ) : (
+              <table className="w-full text-left border-collapse text-sm">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Élève</th>
+                    <th className="px-4 py-2.5">E-mail</th>
+                    <th className="px-4 py-2.5">Filière</th>
+                    <th className="px-4 py-2.5">Statut</th>
+                    <th className="px-4 py-2.5">Certificat</th>
+                    <th className="px-4 py-2.5">Inscrit le</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {adminEnrollments.map((enr) => {
+                    const student = adminUsers.find((usr) => usr.uid === enr.userId);
+                    const spTitle = SPECIALTIES.find((s) => s.id === enr.specialtyId)?.shortTitle ?? enr.specialtyId;
+                    const cert = adminCertificates.find(
+                      (c) => c.userId === enr.userId && c.specialtyId === enr.specialtyId && c.status === 'valid'
+                    );
+                    return (
+                      <tr key={enr.id}>
+                        <td className="px-4 py-2.5 font-medium">{student?.displayName ?? enr.userId}</td>
+                        <td className="px-4 py-2.5 font-mono text-xs text-slate-500">{student?.email ?? '—'}</td>
+                        <td className="px-4 py-2.5 text-xs">{spTitle}</td>
+                        <td className="px-4 py-2.5 text-xs font-semibold">
+                          {enr.status === 'completed' || cert ? (
+                            <span className="text-emerald-600 dark:text-emerald-400">Diplômé</span>
+                          ) : (
+                            <span className="text-blue-600 dark:text-cyan-400">En cours</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-xs text-slate-500">
+                          {cert ? cert.code : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-slate-500">
+                          {new Date(enr.enrolledAtIso).toLocaleDateString('fr-FR')}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       )}
 

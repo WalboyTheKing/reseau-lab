@@ -196,6 +196,20 @@
         "issuedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "code", "userId", "recipientName", "specialtyId", "specialtyTitle", "levelId", "levelTitle", "trainingTitle", "score", "maxScore", "percentage", "examResultId", "status", "issuer", "issuedAt"]
+    },
+    "TrackEnrollment": {
+      "title": "TrackEnrollment",
+      "description": "Inscription d'un élève à une filière ou un parcours certifiant RéseauLab.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialtyId": { "type": "string", "enum": ["reseaux", "web", "mobile", "packet-tracer"] },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "enrolledAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "specialtyId", "status", "enrolledAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -242,6 +256,10 @@
     "/certificates/{certCode}": {
       "schema": { "$ref": "Certificate" },
       "description": "Attestations de réussite RéseauLab vérifiables publiquement par code unique."
+    },
+    "/enrollments/{enrollmentId}": {
+      "schema": { "$ref": "TrackEnrollment" },
+      "description": "Inscriptions des étudiants aux filières / parcours de l'école RéseauLab."
     }
   }
 }

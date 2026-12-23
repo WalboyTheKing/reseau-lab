@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Award, CheckCircle2, Clock, Flag, RotateCcw, XCircle } from 'lucide-react';
+import { Award, CheckCircle2, Clock, Flag, GraduationCap, Lock, RotateCcw, XCircle } from 'lucide-react';
 import { MatchingExerciseInput } from '../components/MatchingExerciseInput.tsx';
 import { useLMS } from '../context/LMSContext.tsx';
-import { LEVELS, SPECIALTIES } from '../data/curriculum.ts';
+import { LABS_CATALOG, LEVELS, SPECIALTIES } from '../data/curriculum.ts';
 import { AppPage, ExamFormat, ExerciseItem, LevelId, SpecialtyId } from '../types/lms.ts';
 import {
   ExamEvaluationSummary,
@@ -10,10 +10,12 @@ import {
   formatExerciseAnswer,
   formatSecondsMMSS,
 } from '../utils/examEngine.ts';
+import { evaluateTrackReadiness } from '../utils/schoolEngine.ts';
 
 type ExamPhase = 'config' | 'active' | 'review';
 
 interface ExamsPageProps {
+  initialSpecialty?: SpecialtyId | 'all';
   onNavigate?: (page: AppPage, opts?: { specialtyId?: SpecialtyId }) => void;
   onExamActiveChange?: (active: boolean) => void;
 }
@@ -27,9 +29,21 @@ function shuffleFisherYates<T>(items: T[]): T[] {
   return arr;
 }
 
-export function ExamsPage({ onNavigate, onExamActiveChange }: ExamsPageProps) {
-  const { exercises, examResults, recordExamResult } = useLMS();
+export function ExamsPage({ initialSpecialty = 'all', onNavigate, onExamActiveChange }: ExamsPageProps) {
+  const {
+    chapters,
+    exercises,
+    progressMap,
+    attempts,
+    labSubmissions,
+    examResults,
+    certificates,
+    enrollments,
+    enrollInSpecialty,
+    recordExamResult,
+  } = useLMS();
   const [phase, setPhase] = useState<ExamPhase>('config');
+  const [enrollBusy, setEnrollBusy] = useState(false);
 
   useEffect(() => {
     onExamActiveChange?.(phase === 'active');
@@ -38,12 +52,38 @@ export function ExamsPage({ onNavigate, onExamActiveChange }: ExamsPageProps) {
     };
   }, [phase, onExamActiveChange]);
 
-  const [specialtyId, setSpecialtyId] = useState<SpecialtyId | 'all'>('all');
+  const [specialtyId, setSpecialtyId] = useState<SpecialtyId | 'all'>(initialSpecialty);
   const [levelId, setLevelId] = useState<LevelId | 'all'>('all');
-  const [format, setFormat] = useState<ExamFormat>('examen-blanc');
+  const [format, setFormat] = useState<ExamFormat>(initialSpecialty !== 'all' ? 'final' : 'examen-blanc');
   const [durationMinutes, setDurationMinutes] = useState(15);
   const [questionCount, setQuestionCount] = useState(8);
   const [passThreshold, setPassThreshold] = useState(70);
+
+  useEffect(() => {
+    if (initialSpecialty !== 'all') {
+      setSpecialtyId(initialSpecialty);
+      setFormat('final');
+    }
+  }, [initialSpecialty]);
+
+  const trackReadiness = useMemo(() => {
+    if (specialtyId === 'all') return null;
+    return evaluateTrackReadiness({
+      specialtyId,
+      enrollments,
+      chapters,
+      exercises,
+      labs: LABS_CATALOG,
+      progressMap,
+      attempts,
+      labSubmissions,
+      examResults,
+      certificates,
+    });
+  }, [specialtyId, enrollments, chapters, exercises, progressMap, attempts, labSubmissions, examResults, certificates]);
+
+  const isFinalBlocked =
+    format === 'final' && (specialtyId === 'all' || (trackReadiness !== null && !trackReadiness.finalExamUnlocked));
 
   const [activeQuestions, setActiveQuestions] = useState<ExerciseItem[]>([]);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -631,17 +671,93 @@ export function ExamsPage({ onNavigate, onExamActiveChange }: ExamsPageProps) {
             </label>
           </div>
 
+          {format === 'final' && (
+            <div
+              className={`rounded-lg border p-4 space-y-3 text-xs ${
+                isFinalBlocked
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-100'
+                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100'
+              }`}
+            >
+              <div className="font-semibold flex items-center gap-2">
+                {isFinalBlocked ? <Lock className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                {specialtyId === 'all'
+                  ? 'Sélectionnez une filière précise (Réseaux, Cisco Packet Tracer, Web ou Mobile) pour passer un examen final certifiant.'
+                  : isFinalBlocked
+                  ? 'Examen final verrouillé — terminez les prérequis de la filière'
+                  : 'Tous les prérequis sont validés — cet examen débloque votre certificat PDF !'}
+              </div>
+
+              {trackReadiness && isFinalBlocked && (
+                <div className="space-y-2.5">
+                  <ul className="list-disc pl-5 space-y-1">
+                    {trackReadiness.missingRequirements.map((req) => (
+                      <li key={req}>{req}</li>
+                    ))}
+                  </ul>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {!trackReadiness.isEnrolled && specialtyId !== 'all' && (
+                      <button
+                        type="button"
+                        disabled={enrollBusy}
+                        onClick={async () => {
+                          setEnrollBusy(true);
+                          try {
+                            await enrollInSpecialty(specialtyId);
+                          } finally {
+                            setEnrollBusy(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        <GraduationCap className="w-3.5 h-3.5" />
+                        S’inscrire à cette filière
+                      </button>
+                    )}
+                    {onNavigate && !trackReadiness.chaptersOk && specialtyId !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('specialty', { specialtyId })}
+                        className="px-3 py-1.5 rounded-md border border-current/30 font-medium cursor-pointer"
+                      >
+                        Continuer les cours
+                      </button>
+                    )}
+                    {onNavigate && !trackReadiness.exercisesOk && specialtyId !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('exercises', { specialtyId })}
+                        className="px-3 py-1.5 rounded-md border border-current/30 font-medium cursor-pointer"
+                      >
+                        Faire les exercices
+                      </button>
+                    )}
+                    {onNavigate && !trackReadiness.labsOk && specialtyId !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('labs', { specialtyId })}
+                        className="px-3 py-1.5 rounded-md border border-current/30 font-medium cursor-pointer"
+                      >
+                        Réaliser un TP
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-slate-500 dark:text-slate-400">
               Questions mélangées aléatoirement · Correction masquée durant l’épreuve.
             </span>
             <button
               type="button"
-              disabled={candidatePool.length === 0}
+              disabled={candidatePool.length === 0 || isFinalBlocked}
               onClick={startExam}
               className="px-6 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
             >
-              Démarrer l’examen
+              {format === 'final' ? 'Démarrer l’examen final' : 'Démarrer l’examen'}
             </button>
           </div>
         </div>

@@ -28,7 +28,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'zakariwal221@gmail.com';
+      return isVerified() && request.auth.token.email == 'souakibsouakib@gmail.com';
     }
 
     function isAdmin() {
@@ -219,6 +219,17 @@ service cloud.firestore {
         && data.status in ['valid', 'revoked']
         && data.issuer is string && data.issuer.size() >= 2 && data.issuer.size() <= 120
         && data.issuedAt is timestamp;
+    }
+
+    function isValidEnrollment(data) {
+      return data.keys().hasAll(['userId', 'specialtyId', 'status', 'enrolledAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'specialtyId', 'status', 'enrolledAt', 'updatedAt', 'completedAt'])
+        && isValidId(data.userId)
+        && isSpecialty(data.specialtyId)
+        && data.status in ['active', 'completed']
+        && data.enrolledAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('completedAt' in data) || data.completedAt is timestamp);
     }
 
     function matchesPassedFinalExam(certData) {
@@ -427,6 +438,35 @@ service cloud.firestore {
         && (isAdmin() || matchesPassedFinalExam(incoming()));
       allow update: if isValidId(certCode) && isAdmin();
       allow delete: if isValidId(certCode) && isAdmin();
+    }
+
+    // Track enrollments (school registrations per specialty)
+    match /enrollments/{enrollmentId} {
+      allow get: if isValidId(enrollmentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(enrollmentId)
+        && isSignedIn()
+        && isValidEnrollment(incoming())
+        && incoming().userId == request.auth.uid
+        && enrollmentId == (request.auth.uid + '_' + incoming().specialtyId)
+        && incoming().status == 'active'
+        && incoming().enrolledAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(enrollmentId)
+        && isSignedIn()
+        && isValidEnrollment(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().userId == existing().userId
+        && incoming().specialtyId == existing().specialtyId
+        && incoming().enrolledAt == existing().enrolledAt
+        && (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'completedAt'])
+          )
+        );
+      allow delete: if isValidId(enrollmentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
   }
 }

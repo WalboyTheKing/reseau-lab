@@ -48,6 +48,7 @@ import {
   ResourceCategory,
   SpecialtyId,
   StoredResource,
+  TrackEnrollment,
   UserProfile,
   UserRole,
 } from '../types/lms.ts';
@@ -59,6 +60,7 @@ interface LocalSnapshot {
   attempts: ExerciseAttempt[];
   examResults: ExamResult[];
   labSubmissions: Record<string, LabSubmission>;
+  enrollments: TrackEnrollment[];
 }
 
 const LOCAL_STORAGE_KEY = 'reseaulab_guest_state_v1';
@@ -66,16 +68,17 @@ const LOCAL_STORAGE_KEY = 'reseaulab_guest_state_v1';
 function readLocalSnapshot(): LocalSnapshot {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return { progress: {}, attempts: [], examResults: [], labSubmissions: {} };
+    if (!raw) return { progress: {}, attempts: [], examResults: [], labSubmissions: {}, enrollments: [] };
     const parsed = JSON.parse(raw) as Partial<LocalSnapshot>;
     return {
       progress: parsed.progress ?? {},
       attempts: parsed.attempts ?? [],
       examResults: parsed.examResults ?? [],
       labSubmissions: parsed.labSubmissions ?? {},
+      enrollments: parsed.enrollments ?? [],
     };
   } catch {
-    return { progress: {}, attempts: [], examResults: [], labSubmissions: {} };
+    return { progress: {}, attempts: [], examResults: [], labSubmissions: {}, enrollments: [] };
   }
 }
 
@@ -129,11 +132,13 @@ interface LMSContextValue {
   attempts: ExerciseAttempt[];
   examResults: ExamResult[];
   labSubmissions: Record<string, LabSubmission>;
+  enrollments: TrackEnrollment[];
   certificates: CertificateRecord[];
   adminUsers: UserProfile[];
   adminLabs: (LabSubmission & { id: string; userId: string })[];
   adminCertificates: CertificateRecord[];
   adminExamResults: (ExamResult & { userId: string })[];
+  adminEnrollments: TrackEnrollment[];
   adminStats: AdminStats | null;
   loadingData: boolean;
   lastError: string | null;
@@ -230,6 +235,8 @@ interface LMSContextValue {
   loadAdminOverview: () => Promise<void>;
   updateLabReviewStatus: (submissionId: string, status: LabSubmissionStatus) => Promise<void>;
   updateUserRole: (targetUid: string, role: UserRole) => Promise<void>;
+  enrollInSpecialty: (specialtyId: SpecialtyId) => Promise<void>;
+  unenrollFromSpecialty: (specialtyId: SpecialtyId) => Promise<void>;
 }
 
 const LMSContext = createContext<LMSContextValue | null>(null);
@@ -290,12 +297,14 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const [attempts, setAttempts] = useState<ExerciseAttempt[]>(() => readLocalSnapshot().attempts);
   const [examResults, setExamResults] = useState<ExamResult[]>(() => readLocalSnapshot().examResults);
   const [labSubmissions, setLabSubmissions] = useState<Record<string, LabSubmission>>(() => readLocalSnapshot().labSubmissions);
+  const [enrollments, setEnrollments] = useState<TrackEnrollment[]>(() => readLocalSnapshot().enrollments);
   const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
 
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   const [adminLabs, setAdminLabs] = useState<(LabSubmission & { id: string; userId: string })[]>([]);
   const [adminCertificates, setAdminCertificates] = useState<CertificateRecord[]>([]);
   const [adminExamResults, setAdminExamResults] = useState<(ExamResult & { userId: string })[]>([]);
+  const [adminEnrollments, setAdminEnrollments] = useState<TrackEnrollment[]>([]);
   const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
 
   useEffect(() => {
@@ -511,12 +520,13 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       setProfile(userProfileData!);
       setIsAdmin(adminFlag || userProfileData!.role === 'admin');
 
-      const [progSnap, attSnap, examSnap, labSnap, certSnap] = await Promise.all([
+      const [progSnap, attSnap, examSnap, labSnap, certSnap, enrSnap] = await Promise.all([
         getDocs(query(collection(db, 'progress'), where('userId', '==', uid), limit(100))),
         getDocs(query(collection(db, 'exerciseAttempts'), where('userId', '==', uid), limit(150))),
         getDocs(query(collection(db, 'examResults'), where('userId', '==', uid), limit(60))),
         getDocs(query(collection(db, 'labSubmissions'), where('userId', '==', uid), limit(50))),
         getDocs(query(collection(db, 'certificates'), where('userId', '==', uid), limit(30))),
+        getDocs(query(collection(db, 'enrollments'), where('userId', '==', uid), limit(20))),
       ]);
 
       const nextProg: Record<string, ChapterProgress> = {};
@@ -624,11 +634,30 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         })
         .sort((a, b) => b.issuedAtIso.localeCompare(a.issuedAtIso));
 
+      const nextEnrollments: TrackEnrollment[] = enrSnap.docs
+        .map((d) => {
+          const data = d.data();
+          const enrolledAtIso = data.enrolledAt?.toDate ? data.enrolledAt.toDate().toISOString() : new Date().toISOString();
+          const updatedAtIso = data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : enrolledAtIso;
+          const completedAtIso = data.completedAt?.toDate ? data.completedAt.toDate().toISOString() : undefined;
+          return {
+            id: d.id,
+            userId: String(data.userId ?? ''),
+            specialtyId: data.specialtyId as SpecialtyId,
+            status: data.status === 'completed' ? 'completed' : 'active',
+            enrolledAtIso,
+            updatedAtIso,
+            completedAtIso,
+          } as TrackEnrollment;
+        })
+        .sort((a, b) => b.enrolledAtIso.localeCompare(a.enrolledAtIso));
+
       setProgressMap(nextProg);
       setAttempts(nextAttempts);
       setExamResults(nextExams);
       setLabSubmissions(nextLabs);
       setCertificates(nextCerts);
+      setEnrollments(nextEnrollments);
       await loadCourseResources();
     } catch (err) {
       setLastError(err instanceof Error ? err.message : 'Erreur lors du chargement du profil.');
@@ -650,6 +679,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         setAdminLabs([]);
         setAdminCertificates([]);
         setAdminExamResults([]);
+        setAdminEnrollments([]);
         setAdminStats(null);
         setCertificates([]);
         setCourseResources([]);
@@ -658,6 +688,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         setAttempts(local.attempts);
         setExamResults(local.examResults);
         setLabSubmissions(local.labSubmissions);
+        setEnrollments(local.enrollments);
       }
       setAuthReady(true);
     });
@@ -671,8 +702,9 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       attempts,
       examResults,
       labSubmissions,
+      enrollments,
     });
-  }, [authReady, user, progressMap, attempts, examResults, labSubmissions]);
+  }, [authReady, user, progressMap, attempts, examResults, labSubmissions, enrollments]);
 
   const signInWithGoogle = useCallback(async () => {
     setLastError(null);
@@ -914,13 +946,97 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
             flaggedCount: result.flaggedCount,
             createdAt: serverTimestamp(),
           });
+
+          // Automatically graduate student's enrollment when passing the track's final exam
+          if (result.passed && result.format === 'final' && result.specialtyId !== 'all') {
+            const enrollId = sanitizeId(`${user.uid}_${result.specialtyId}`);
+            const existingEnr = enrollments.find((e) => e.specialtyId === result.specialtyId);
+            if (existingEnr && existingEnr.status !== 'completed') {
+              await updateDoc(doc(db, 'enrollments', enrollId), {
+                status: 'completed',
+                completedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              const nowIso = new Date().toISOString();
+              setEnrollments((prev) =>
+                prev.map((e) =>
+                  e.specialtyId === result.specialtyId
+                    ? { ...e, status: 'completed', completedAtIso: nowIso, updatedAtIso: nowIso }
+                    : e
+                )
+              );
+            }
+          }
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, `examResults/${id}`);
         }
+      } else if (result.passed && result.format === 'final' && result.specialtyId !== 'all') {
+        const nowIso = new Date().toISOString();
+        setEnrollments((prev) =>
+          prev.map((e) =>
+            e.specialtyId === result.specialtyId
+              ? { ...e, status: 'completed', completedAtIso: nowIso, updatedAtIso: nowIso }
+              : e
+          )
+        );
       }
       return entry;
     },
-    [user]
+    [user, enrollments]
+  );
+
+  const enrollInSpecialty = useCallback(
+    async (specialtyId: SpecialtyId) => {
+      const nowIso = new Date().toISOString();
+      const uid = user?.uid ?? 'local_guest';
+      const id = sanitizeId(`${uid}_${specialtyId}`);
+      const existing = enrollments.find((e) => e.specialtyId === specialtyId);
+      if (existing) return;
+
+      const record: TrackEnrollment = {
+        id,
+        userId: uid,
+        specialtyId,
+        status: 'active',
+        enrolledAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
+      setEnrollments((prev) => [record, ...prev]);
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'enrollments', id), {
+            userId: user.uid,
+            specialtyId,
+            status: 'active',
+            enrolledAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          setEnrollments((prev) => prev.filter((e) => e.id !== id));
+          handleFirestoreError(err, OperationType.CREATE, `enrollments/${id}`);
+        }
+      }
+    },
+    [user, enrollments]
+  );
+
+  const unenrollFromSpecialty = useCallback(
+    async (specialtyId: SpecialtyId) => {
+      const existing = enrollments.find((e) => e.specialtyId === specialtyId);
+      if (!existing) return;
+      setEnrollments((prev) => prev.filter((e) => e.specialtyId !== specialtyId));
+
+      if (user) {
+        try {
+          await deleteDoc(doc(db, 'enrollments', existing.id));
+        } catch (err) {
+          setEnrollments((prev) => [existing, ...prev]);
+          handleFirestoreError(err, OperationType.DELETE, `enrollments/${existing.id}`);
+        }
+      }
+    },
+    [user, enrollments]
   );
 
   const saveLabSubmission = useCallback(
@@ -1307,13 +1423,14 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const loadAdminOverview = useCallback(async () => {
     if (!user || !isAdmin) return;
     try {
-      const [uSnap, lSnap, eSnap, aSnap, pSnap, cSnap] = await Promise.all([
+      const [uSnap, lSnap, eSnap, aSnap, pSnap, cSnap, enrSnap] = await Promise.all([
         getDocs(query(collection(db, 'users'), limit(100))),
         getDocs(query(collection(db, 'labSubmissions'), limit(100))),
         getDocs(query(collection(db, 'examResults'), limit(150))),
         getDocs(query(collection(db, 'exerciseAttempts'), limit(200))),
         getDocs(query(collection(db, 'progress'), limit(200))),
         getDocs(query(collection(db, 'certificates'), limit(100))),
+        getDocs(query(collection(db, 'enrollments'), limit(200))),
       ]);
 
       const usersList: UserProfile[] = uSnap.docs.map((d) => {
@@ -1444,10 +1561,29 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         .filter((x): x is NonNullable<typeof x> => x !== null)
         .sort((a, b) => a.avgScore - b.avgScore);
 
+      const enrollmentsList: TrackEnrollment[] = enrSnap.docs
+        .map((d) => {
+          const data = d.data();
+          const enrolledAtIso = data.enrolledAt?.toDate ? data.enrolledAt.toDate().toISOString() : new Date().toISOString();
+          const updatedAtIso = data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : enrolledAtIso;
+          const completedAtIso = data.completedAt?.toDate ? data.completedAt.toDate().toISOString() : undefined;
+          return {
+            id: d.id,
+            userId: String(data.userId ?? ''),
+            specialtyId: data.specialtyId as SpecialtyId,
+            status: data.status === 'completed' ? 'completed' : 'active',
+            enrolledAtIso,
+            updatedAtIso,
+            completedAtIso,
+          } as TrackEnrollment;
+        })
+        .sort((a, b) => b.enrolledAtIso.localeCompare(a.enrolledAtIso));
+
       setAdminUsers(usersList);
       setAdminLabs(labsList);
       setAdminExamResults(examsList);
       setAdminCertificates(certsList);
+      setAdminEnrollments(enrollmentsList);
       setAdminStats({
         totalUsers: usersList.length,
         totalExamResults: examsList.length,
@@ -1542,11 +1678,13 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     attempts,
     examResults,
     labSubmissions,
+    enrollments,
     certificates,
     adminUsers,
     adminLabs,
     adminCertificates,
     adminExamResults,
+    adminEnrollments,
     adminStats,
     loadingData,
     lastError,
@@ -1577,6 +1715,8 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     loadAdminOverview,
     updateLabReviewStatus,
     updateUserRole,
+    enrollInSpecialty,
+    unenrollFromSpecialty,
   };
 
   return <LMSContext.Provider value={value}>{children}</LMSContext.Provider>;

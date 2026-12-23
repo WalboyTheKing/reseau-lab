@@ -389,7 +389,7 @@ export const EXERCISES_BANK: ExerciseItem[] = [
   },
   // --- NOUVEAUX EXERCICES RÉSEAUX & TÉLÉCOMS ---
   {
-    id: 'ex-net-07',
+    id: 'ex-net-12',
     specialtyId: 'reseaux',
     levelId: 'fondamentaux',
     chapterId: 'net-f-04',
@@ -402,7 +402,7 @@ export const EXERCISES_BANK: ExerciseItem[] = [
     explanation: 'On retire les zéros en tête de chaque hextet et on remplace les quatre groupes nuls consécutifs par `::`.',
   },
   {
-    id: 'ex-net-08',
+    id: 'ex-net-13',
     specialtyId: 'reseaux',
     levelId: 'intermediaire',
     chapterId: 'net-i-02',
@@ -421,7 +421,7 @@ export const EXERCISES_BANK: ExerciseItem[] = [
     explanation: 'C’est le cycle DORA défini par la RFC 2131.',
   },
   {
-    id: 'ex-net-09',
+    id: 'ex-net-14',
     specialtyId: 'reseaux',
     levelId: 'intermediaire',
     chapterId: 'net-i-02',
@@ -468,7 +468,7 @@ export const EXERCISES_BANK: ExerciseItem[] = [
   },
   // --- NOUVEAUX EXERCICES PACKET TRACER ---
   {
-    id: 'ex-cpt-04',
+    id: 'ex-cpt-06',
     specialtyId: 'packet-tracer',
     levelId: 'intermediaire',
     chapterId: 'cpt-i-02',

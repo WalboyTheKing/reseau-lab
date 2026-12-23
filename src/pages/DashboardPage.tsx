@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { ArrowRight, BookOpen, CheckCircle2, Clock, Sparkles, Target } from 'lucide-react';
+import { ArrowRight, Award, BookOpen, CheckCircle2, Clock, GraduationCap, Sparkles, Target } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useLMS } from '../context/LMSContext.tsx';
-import { SPECIALTIES } from '../data/curriculum.ts';
+import { LABS_CATALOG, SPECIALTIES } from '../data/curriculum.ts';
 import { AIContextPayload, AIMode, AppPage, SpecialtyId } from '../types/lms.ts';
+import { evaluateTrackReadiness } from '../utils/schoolEngine.ts';
 
 interface DashboardPageProps {
   onNavigate: (page: AppPage, opts?: { specialtyId?: SpecialtyId; chapterId?: string; labId?: string }) => void;
@@ -11,7 +12,39 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({ onNavigate, onOpenAI }: DashboardPageProps) {
-  const { user, profile, syncMode, chapters, progressMap, attempts, examResults, labSubmissions } = useLMS();
+  const {
+    user,
+    profile,
+    syncMode,
+    chapters,
+    exercises,
+    progressMap,
+    attempts,
+    examResults,
+    labSubmissions,
+    enrollments,
+    certificates,
+  } = useLMS();
+
+  const enrolledTracks = useMemo(
+    () =>
+      SPECIALTIES.filter((sp) => enrollments.some((e) => e.specialtyId === sp.id)).map((sp) => ({
+        specialty: sp,
+        readiness: evaluateTrackReadiness({
+          specialtyId: sp.id,
+          enrollments,
+          chapters,
+          exercises,
+          labs: LABS_CATALOG,
+          progressMap,
+          attempts,
+          labSubmissions,
+          examResults,
+          certificates,
+        }),
+      })),
+    [enrollments, chapters, exercises, progressMap, attempts, labSubmissions, examResults, certificates]
+  );
 
   const stats = useMemo(() => {
     const progressValues = Object.values(progressMap);
@@ -186,6 +219,89 @@ export function DashboardPage({ onNavigate, onOpenAI }: DashboardPageProps) {
           </button>
         </section>
       )}
+
+      {/* Enrolled School Tracks */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white inline-flex items-center gap-2">
+            <GraduationCap className="w-5 h-5 text-blue-600 dark:text-cyan-400" />
+            Mes inscriptions ({enrolledTracks.length})
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('catalog')}
+            className="text-xs font-medium text-blue-600 dark:text-cyan-400 hover:underline cursor-pointer"
+          >
+            Voir toutes les filières
+          </button>
+        </div>
+        {enrolledTracks.length === 0 ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-slate-500 dark:text-slate-400">
+            <p>Vous n’êtes encore inscrit à aucune filière (Cisco Packet Tracer, Développement Web, Réseaux ou Mobile).</p>
+            <button
+              type="button"
+              onClick={() => onNavigate('catalog')}
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer shrink-0 self-start sm:self-auto"
+            >
+              Choisir ma filière
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {enrolledTracks.map(({ specialty, readiness }) => (
+              <div
+                key={specialty.id}
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#080E1A]/60 p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{specialty.title}</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      Cours {readiness.chaptersDone}/{readiness.chaptersRequired} · Exercices {readiness.exercisesCorrect}/{readiness.exercisesRequired} · TP {readiness.labsDone}/{readiness.labsRequired}
+                    </div>
+                  </div>
+                  <span className={`font-mono text-xs font-semibold tabular-nums ${readiness.isGraduated ? 'text-emerald-500' : 'text-blue-600 dark:text-cyan-400'}`}>
+                    {readiness.isGraduated ? 'Certifié' : `${readiness.overallProgressPct} %`}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full ${readiness.isGraduated ? 'bg-emerald-500' : 'bg-blue-600 dark:bg-cyan-500'}`}
+                    style={{ width: `${readiness.isGraduated ? 100 : readiness.overallProgressPct}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {readiness.isGraduated ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('certificates')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Award className="w-3.5 h-3.5" /> Certificat PDF
+                    </button>
+                  ) : readiness.finalExamUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('exams', { specialtyId: specialty.id })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Award className="w-3.5 h-3.5" /> Passer l’examen final
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('specialty', { specialtyId: specialty.id })}
+                      className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                    >
+                      Continuer la filière
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Chart + Competencies */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

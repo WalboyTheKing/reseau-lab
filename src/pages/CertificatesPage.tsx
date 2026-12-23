@@ -1,17 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, Download, ExternalLink, Search, ShieldAlert, XCircle } from 'lucide-react';
+import { Award, CheckCircle2, Download, ExternalLink, GraduationCap, Lock, Search, ShieldAlert, XCircle } from 'lucide-react';
 import { useLMS } from '../context/LMSContext.tsx';
-import { AppPage, CertificateRecord, ExamResult } from '../types/lms.ts';
+import { LABS_CATALOG, SPECIALTIES } from '../data/curriculum.ts';
+import { AppPage, CertificateRecord, ExamResult, SpecialtyId } from '../types/lms.ts';
 import { buildVerificationUrl, generateCertificatePdf } from '../utils/certificatePdf.ts';
+import { evaluateTrackReadiness } from '../utils/schoolEngine.ts';
 
 interface CertificatesPageProps {
-  onNavigate: (page: AppPage, opts?: { certCode?: string }) => void;
+  onNavigate: (page: AppPage, opts?: { certCode?: string; specialtyId?: SpecialtyId }) => void;
 }
 
 export function CertificatesPage({ onNavigate }: CertificatesPageProps) {
-  const { user, examResults, certificates, issueCertificateFromExam } = useLMS();
+  const {
+    user,
+    chapters,
+    exercises,
+    progressMap,
+    attempts,
+    labSubmissions,
+    examResults,
+    certificates,
+    enrollments,
+    enrollInSpecialty,
+    issueCertificateFromExam,
+  } = useLMS();
   const [issuingId, setIssuingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [enrollingSpec, setEnrollingSpec] = useState<SpecialtyId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [verifyInput, setVerifyInput] = useState('');
 
@@ -88,6 +103,130 @@ export function CertificatesPage({ onNavigate }: CertificatesPageProps) {
           Vérifier l’authenticité
         </button>
       </form>
+
+      {/* School Track Progress & Certificates */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+            Mes filières &amp; certificats par spécialité
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('catalog')}
+            className="text-xs font-medium text-blue-600 dark:text-cyan-400 hover:underline cursor-pointer"
+          >
+            Ouvrir le catalogue
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {SPECIALTIES.map((sp) => {
+            const r = evaluateTrackReadiness({
+              specialtyId: sp.id,
+              enrollments,
+              chapters,
+              exercises,
+              labs: LABS_CATALOG,
+              progressMap,
+              attempts,
+              labSubmissions,
+              examResults,
+              certificates,
+            });
+            return (
+              <div
+                key={sp.id}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                      {sp.title}
+                    </h3>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                      Cours : {r.chaptersDone}/{r.chaptersRequired} · Exercices : {r.exercisesCorrect}/{r.exercisesRequired} · TP : {r.labsDone}/{r.labsRequired}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold shrink-0 ${
+                      r.isGraduated
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : r.finalExamUnlocked
+                        ? 'bg-blue-500/10 text-blue-700 dark:text-cyan-300'
+                        : r.isEnrolled
+                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        : 'bg-slate-100 dark:bg-slate-800/60 text-slate-500'
+                    }`}
+                  >
+                    {r.isGraduated
+                      ? 'Diplômé'
+                      : r.finalExamUnlocked
+                      ? 'Examen prêt'
+                      : r.isEnrolled
+                      ? `${r.overallProgressPct} %`
+                      : 'Non inscrit'}
+                  </span>
+                </div>
+
+                <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${r.isGraduated ? 'bg-emerald-500' : 'bg-blue-600 dark:bg-cyan-500'}`}
+                    style={{ width: `${r.isGraduated ? 100 : r.overallProgressPct}%` }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {r.certificate ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload(r.certificate!)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Télécharger le certificat
+                    </button>
+                  ) : r.finalExamUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('exams', { specialtyId: sp.id })}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Award className="w-3.5 h-3.5" />
+                      Passer l’examen final
+                    </button>
+                  ) : !r.isEnrolled ? (
+                    <button
+                      type="button"
+                      disabled={enrollingSpec === sp.id}
+                      onClick={async () => {
+                        setEnrollingSpec(sp.id);
+                        try {
+                          await enrollInSpecialty(sp.id);
+                        } finally {
+                          setEnrollingSpec(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" />
+                      S’inscrire
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('specialty', { specialtyId: sp.id })}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      Continuer la filière
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Issued certificates */}
       <section className="space-y-4">

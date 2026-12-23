@@ -14,12 +14,12 @@ service firebase.storage {
     function isBootstrappedAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'zakariwal221@gmail.com';
+        && request.auth.token.email == 'souakibsouakib@gmail.com';
     }
 
     function isAdmin() {
       return isBootstrappedAdmin()
-        || (isSignedIn() && firestore.exists(/databases/ai-studio-9bdd62e8-c18a-4687-8d04-5c2a51458e1e/documents/admins/$(request.auth.uid)));
+        || (isSignedIn() && firestore.exists(/databases/ai-studio-reseaulab-cf70eb4e-b01a-491d-bd00-c9d4f50ea431/documents/admins/$(request.auth.uid)));
     }
 
     function isAllowedLabFile(fileName) {

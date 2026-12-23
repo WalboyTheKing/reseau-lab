@@ -334,6 +334,18 @@ export interface CompetencyEvaluation {
 
 export type CertificateStatus = 'valid' | 'revoked';
 
+export type EnrollmentStatus = 'active' | 'completed';
+
+export interface TrackEnrollment {
+  id: string;
+  userId: string;
+  specialtyId: SpecialtyId;
+  status: EnrollmentStatus;
+  enrolledAtIso: string;
+  updatedAtIso: string;
+  completedAtIso?: string;
+}
+
 export interface CertificateRecord {
   id: string;
   code: string;
